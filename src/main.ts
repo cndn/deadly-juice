@@ -232,7 +232,10 @@ async function renderCurrent(): Promise<void> {
             game.gotoScreen('video');
             const file = beat.videoFile ?? `${beat.actId}.mp4`;
             try {
-                await game.video.play(file, { startMuted: false });
+                await game.video.play(file, {
+                    startMuted: false,
+                    caption: beat.text,
+                });
             } finally {
                 videoInProgress = false;
             }

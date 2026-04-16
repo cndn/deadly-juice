@@ -130,3 +130,39 @@ Title → act1 video → act1 dialog → act1 board (merge → microscope)
 - **Agent D (UI/shell):** `src/main.ts`, `src/style.css`, `src/engine/scenes/*.ts`, `src/engine/Game.ts`, `index.html`
 
 No agent may write outside its owned files.
+
+## Shot manifest
+
+After the viral short-drama rewrite the four long per-act videos
+(`act1.mp4`…`act4.mp4`) have been retired. The narrative is now delivered
+as ~20 single-verb Seedance 2.0 shots (3–6 s each), with zh-Hans
+subtitles overlaid by the player (never burned into the render).
+
+Source of truth: `src/data/videos.ts §SHOTS`. Files land at
+`/public/videos/{shotId}.mp4`.
+
+| shotId                        | actId | file                           | dur | subtitle |
+|-------------------------------|-------|--------------------------------|-----|----------|
+| `s1_arrival`                  | act1  | `s1_arrival.mp4`               | 4 s | — |
+| `s2_apple_confronts`          | act1  | `s2_apple_confronts.mp4`       | 4 s | 老公，你身上怎么有红色的果汁？ |
+| `s3_banana_lie`               | act1  | `s3_banana_lie.mp4`            | 5 s | 哦……那个啊，西红柿老哥摔了一跤…… |
+| `s4_banana_flee`              | act1  | `s4_banana_flee.mp4`           | 3 s | — |
+| `s5_lemon_verdict`            | act1  | `s5_lemon_verdict.mp4`         | 5 s | 这印记这么丝滑，分明是高级唇釉！ |
+| `s6_microscope_reveal`        | act2  | `s6_microscope_reveal.mp4`     | 4 s | — |
+| `s7_apple_tears`              | act2  | `s7_apple_tears.mp4`           | 5 s | 是他新招的那个实习生…… |
+| `s8_lemon_plan`               | act2  | `s8_lemon_plan.mp4`            | 5 s | 拿住把柄才能让他净身出户。 |
+| `s9_apple_sprint`             | act2  | `s9_apple_sprint.mp4`          | 4 s | — |
+| `s10_lock_cut`                | act3  | `s10_lock_cut.mp4`             | 3 s | — |
+| `s11_receipt`                 | act3  | `s11_receipt.mp4`              | 4 s | — |
+| `s12_transformation`          | act3  | `s12_transformation.mp4`       | 5 s | — |
+| `s13_door_kick`               | act3  | `s13_door_kick.mp4`            | 4 s | — |
+| `s14_cherry_taunt`            | act3  | `s14_cherry_taunt.mp4`         | 5 s | 哎呀！蕉哥，这就是你那个皮都皱了的黄脸婆吗？ |
+| `s15_banana_snap`             | act3  | `s15_banana_snap.mp4`          | 5 s | 我们离婚吧！ |
+| `s16_apple_vow`               | act3  | `s16_apple_vow.mp4`            | 5 s | 离婚可以，但是我把你榨成渣。 |
+| `s17_blender_roar`            | act4  | `s17_blender_roar.mp4`         | 4 s | — |
+| `s18_lemon_hands_sunglasses`  | act4  | `s18_lemon_hands_sunglasses.mp4` | 4 s | 干得漂亮，亲爱的。 |
+| `s19_queen_walk`              | act4  | `s19_queen_walk.mp4`           | 6 s | 烂掉的水果就该待在垃圾桶里。而我，要去发酵成最顶级的苹果酒。 |
+| `s20_teaser`                  | act4  | `s20_teaser.mp4`               | 3 s | 未完待续 · 下一章：苹果酒庄 |
+
+Total: 20 shots · 87 s runtime. Aggressive camera move used exactly once
+(`s12_transformation` / `WHIP_PAN`) — the awakening beat.

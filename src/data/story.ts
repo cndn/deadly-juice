@@ -1,143 +1,88 @@
 /**
  * 致命果汁 · Deadly Juice — story beats (flat list across all 4 acts).
  *
- * Structure per act: video → dialog(s) → board (goal item). Act 4 is pure
- * epilogue — no board, just the "未完待续" card.
+ * As of the viral short-drama rewrite, every narrative beat is a single
+ * Seedance 2.0 video shot (3–6 s). What used to be a dialog beat is now a
+ * `kind: 'video'` beat whose `text` field carries the zh-Hans subtitle,
+ * rendered as an overlay by the player (never burned into the video).
  *
- * All Chinese dialog is zh-Hans. Speaker/mood combinations MUST match the
- * CONTRACT.md §Character moods table — sprites are generated from exactly
- * those pairs.
+ * The old 4 act-level videos (`act1.mp4`…`act4.mp4`) are gone — replaced
+ * by the ~20-entry per-shot set declared in `src/data/videos.ts`. Each
+ * shot's `shotId` is the stem of its mp4 filename (`s1_arrival.mp4` etc.).
+ *
+ * Structure per act: video shots … → `board` beat (goal item). Act 4 is
+ * a pure epilogue — no board, just the closing reels.
+ *
+ * `kind: 'dialog'` is retained on `StoryBeat` for backwards compatibility
+ * but no beat uses it any more. The renderer keeps its dialog branch so
+ * older save states / QA tools don't break.
  */
 
 import type { ActId, StoryBeat } from '../state/types';
+import { SHOTS } from './videos';
+
+// Index-by-shotId so the beats list stays declarative and can't drift out
+// of sync with the Seedance manifest. If a shotId is mistyped the lookup
+// throws at module load — failure is loud.
+const SHOT_BY_ID = new Map(SHOTS.map((s) => [s.shotId, s]));
+
+function shot(shotId: string, overrides: Partial<StoryBeat> = {}): StoryBeat {
+    const s = SHOT_BY_ID.get(shotId);
+    if (!s) throw new Error(`story.ts: unknown shotId '${shotId}'`);
+    return {
+        kind: 'video',
+        actId: s.actId,
+        videoFile: s.file,
+        // Use the Seedance subtitle (zh-Hans) as the caption text. Player
+        // overlays it above the video frame.
+        ...(s.subtitle !== undefined ? { text: s.subtitle } : {}),
+        ...(s.setting ? { background: s.setting } : {}),
+        ...overrides,
+    };
+}
 
 export const BEATS: StoryBeat[] = [
     // ═══════════════════════════════════════════════════════════════════════
     // Act 1 — 领口的可疑红印
     // ═══════════════════════════════════════════════════════════════════════
-    // [0] Sora video
-    { kind: 'video', actId: 'act1', videoFile: 'act1.mp4' },
-    // [1] apple confronts banana in the kitchen
-    {
-        kind: 'dialog',
-        actId: 'act1',
-        speakerId: 'apple',
-        mood: 'worried',
-        text: '老公，你身上怎么有红色的果汁？你不是说去隔壁蔬菜区开会了吗？',
-        background: 'bg-kitchen',
-    },
-    // [2] banana deflects
-    {
-        kind: 'dialog',
-        actId: 'act1',
-        speakerId: 'banana',
-        mood: 'guilty',
-        text: '哦……那个啊，回来的路上西红柿老哥摔了一跤，我扶他的时候蹭到的。老婆你别多想，我先去洗澡了。',
-        background: 'bg-kitchen',
-    },
-    // [3] lemon calls bullshit
-    {
-        kind: 'dialog',
-        actId: 'act1',
-        speakerId: 'lemon',
-        mood: 'sassy',
-        text: '西红柿的汁水可是带籽的，这印记这么丝滑，分明是高级唇釉！查查这到底是什么成分！',
-        background: 'bg-kitchen',
-    },
-    // [4] → board: build microscope (lens tier 4)
+    shot('s1_arrival'),
+    shot('s2_apple_confronts'),
+    shot('s3_banana_lie'),
+    shot('s4_banana_flee'),
+    shot('s5_lemon_verdict'),
+    // → board: build microscope (lens tier 4)
     { kind: 'board', actId: 'act1' },
 
     // ═══════════════════════════════════════════════════════════════════════
     // Act 2 — 垃圾桶里的秘密
     // ═══════════════════════════════════════════════════════════════════════
-    // [5]
-    { kind: 'video', actId: 'act2', videoFile: 'act2.mp4' },
-    // [6] apple realizes it's the intern
-    {
-        kind: 'dialog',
-        actId: 'act2',
-        speakerId: 'apple',
-        mood: 'worried',
-        text: '是他新招的那个实习生，樱桃……他们居然背着我……',
-        background: 'bg-living-room',
-    },
-    // [7] lemon rallies apple — go dig the trash
-    {
-        kind: 'dialog',
-        actId: 'act2',
-        speakerId: 'lemon',
-        mood: 'smirk',
-        text: '哭有什么用？拿住把柄才能让他净身出户！他刚才回来的时候，偷偷往厨房的垃圾桶里扔了一张纸条。去把它翻出来！',
-        background: 'bg-trash',
-    },
-    // [8] → board: build hydraulic shears (tool tier 5)
+    shot('s6_microscope_reveal'),
+    shot('s7_apple_tears'),
+    shot('s8_lemon_plan'),
+    shot('s9_apple_sprint'),
+    // → board: build hydraulic shears (tool tier 5)
     { kind: 'board', actId: 'act2' },
 
     // ═══════════════════════════════════════════════════════════════════════
     // Act 3 — 捉奸在"盘"
     // ═══════════════════════════════════════════════════════════════════════
-    // [9]
-    { kind: 'video', actId: 'act3', videoFile: 'act3.mp4' },
-    // [10] cherry taunts apple
-    {
-        kind: 'dialog',
-        actId: 'act3',
-        speakerId: 'cherry',
-        mood: 'flirty',
-        text: '哎呀！蕉哥，这就是你那个皮都皱了的黄脸婆吗？好可怕哦~',
-        background: 'bg-vip',
-    },
-    // [11] banana finally drops the mask
-    {
-        kind: 'dialog',
-        actId: 'act3',
-        speakerId: 'banana',
-        mood: 'angry',
-        text: '既然你都看到了，我也不装了。你现在一点水分都没有，哪有樱桃新鲜？我们离婚吧！',
-        background: 'bg-vip',
-    },
-    // [12] apple awakens
-    {
-        kind: 'dialog',
-        actId: 'act3',
-        speakerId: 'apple',
-        mood: 'awakened',
-        text: '离婚可以，但不是你甩我，而是我把你榨成渣！',
-        background: 'bg-vip',
-    },
-    // [13] → board: build electric blender (motor + whirlwind_blade → electric_blender)
+    shot('s10_lock_cut'),
+    shot('s11_receipt'),
+    shot('s12_transformation'),
+    shot('s13_door_kick'),
+    shot('s14_cherry_taunt'),
+    shot('s15_banana_snap'),
+    shot('s16_apple_vow'),
+    // → board: build electric blender (motor + whirlwind_blade → electric_blender)
     { kind: 'board', actId: 'act3' },
 
     // ═══════════════════════════════════════════════════════════════════════
     // Act 4 — 女王的诞生 (outro, no board)
     // ═══════════════════════════════════════════════════════════════════════
-    // [14]
-    { kind: 'video', actId: 'act4', videoFile: 'act4.mp4' },
-    // [15] lemon toasts the new queen
-    {
-        kind: 'dialog',
-        actId: 'act4',
-        speakerId: 'lemon',
-        mood: 'sassy',
-        text: '干得漂亮，亲爱的。',
-        background: 'bg-juice-bar',
-    },
-    // [16] apple, now queen
-    {
-        kind: 'dialog',
-        actId: 'act4',
-        speakerId: 'apple',
-        mood: 'queen',
-        text: '烂掉的水果就该待在垃圾桶里。而我，要去发酵成最顶级的苹果酒。',
-        background: 'bg-juice-bar',
-    },
-    // [17] epilogue card — no speaker (narrator)
-    {
-        kind: 'dialog',
-        actId: 'act4',
-        text: '未完待续 — 下一章：经营苹果酒庄',
-        background: 'bg-juice-bar',
-    },
+    shot('s17_blender_roar'),
+    shot('s18_lemon_hands_sunglasses'),
+    shot('s19_queen_walk'),
+    shot('s20_teaser'),
 ];
 
 // ── Act index ─────────────────────────────────────────────────────────────

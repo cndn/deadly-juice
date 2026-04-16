@@ -38,17 +38,37 @@ export interface Order {
 }
 
 export interface StoryBeat {
+    /**
+     * `'video'` — a Seedance 2.0 shot (current format, see
+     *   `src/data/videos.ts §SHOTS`).
+     * `'dialog'` — legacy static dialog card. Retained for backwards
+     *   compat with save states / QA tools; no beat in BEATS uses this
+     *   after the viral short-drama rewrite.
+     * `'board'` — merge-board handoff.
+     */
     kind: 'video' | 'dialog' | 'board';
     actId: ActId;
-    /** For kind='video': the mp4 filename, e.g. 'act1.mp4'. */
+    /**
+     * For kind='video': the mp4 filename, e.g. `s1_arrival.mp4`. One file
+     * per shot after the per-shot rewrite (see `src/data/videos.ts`).
+     */
     videoFile?: string;
-    /** For kind='dialog': speaker character id (null = narrator/epilogue). */
+    /** For kind='dialog' (legacy): speaker character id (null = narrator). */
     speakerId?: CharacterId;
-    /** For kind='dialog': sprite mood variant (see CONTRACT.md moods). */
+    /** For kind='dialog' (legacy): sprite mood variant (see CONTRACT.md moods). */
     mood?: string;
-    /** For kind='dialog': zh-Hans line. */
+    /**
+     * zh-Hans caption.
+     *   - kind='video': subtitle overlay rendered above the video frame
+     *     by the player (never burned in).
+     *   - kind='dialog' (legacy): the dialog line itself.
+     */
     text?: string;
-    /** For kind='dialog': background scene id (e.g. 'bg-kitchen'). */
+    /**
+     * Background scene id (e.g. `'bg-kitchen'`). Used by the dialog
+     * renderer for the static backdrop, and as an optional hint for
+     * video-beat overlays / fallback frames.
+     */
     background?: string;
 }
 
