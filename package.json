@@ -1,0 +1,21 @@
+{
+  "name": "deadly-juice",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc && vite build",
+    "gen:assets": "node generate-assets.mjs",
+    "gen:videos": "node generate-videos.mjs"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.0",
+    "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "@fal-ai/client": "^1.9.5",
+    "@pixi/particle-emitter": "^5.0.10",
+    "pixi.js": "^8.18.1",
+    "playwright": "^1.59.1"
+  }
+}
