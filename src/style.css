@@ -434,11 +434,12 @@ body {
   inset: 0;
   z-index: 50;
   background: #000;
-  display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
+/* Only render when active — base `.screen` rule sets display:none */
+.video-screen.is-active { display: flex; }
 
 .video-el {
   position: absolute;
