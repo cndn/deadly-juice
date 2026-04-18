@@ -225,7 +225,13 @@ outroEl.innerHTML = `
 `;
 game.registerScreen('outro', outroEl);
 outroEl.querySelector('[data-action="restart"]')?.addEventListener('click', () => {
-    // Reload to reset (store has no public reset()). Cheap + safe.
+    // Wipe persisted save BEFORE reload. Without this the rehydrated
+    // store would put us right back on the outro screen
+    // (currentBeatIndex = BEATS.length, completedActs full) → reload
+    // → outro → reload loop. resetAll() also clears the one-shot FTUE
+    // flag so the tutorial can play again.
+    store.resetAll();
+    try { localStorage.removeItem('dj:ftue-v1-seen'); } catch { /* private-mode safe */ }
     window.location.reload();
 });
 

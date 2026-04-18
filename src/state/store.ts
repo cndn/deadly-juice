@@ -89,6 +89,41 @@ class GameStore {
         return this.state.maxEnergy;
     }
 
+    /**
+     * Wipe persisted save and return state to boot defaults. Used by the
+     * outro "Restart" button — without this, a reload would hydrate back
+     * into `currentBeatIndex: BEATS.length` and the outro screen would
+     * render again immediately, stranding the player in a restart loop.
+     *
+     * Clears `dj:v1` from localStorage synchronously (cancels any pending
+     * debounced write), resets state to defaults, and emits once so
+     * subscribers can re-render.
+     */
+    resetAll(): void {
+        if (this.writeTimer) {
+            clearTimeout(this.writeTimer);
+            this.writeTimer = null;
+        }
+        try {
+            localStorage.removeItem(STORAGE_KEY);
+        } catch {
+            // Private-mode / quota / no-storage environments: fall through.
+            // The in-memory reset below is still effective.
+        }
+        this.state = {
+            screen: 'title',
+            currentAct: 'act1',
+            currentBeatIndex: 0,
+            inventory: [],
+            completedActs: [],
+            coins: 0,
+            gems: 0,
+            energy: MAX_ENERGY,
+            maxEnergy: MAX_ENERGY,
+        };
+        this.emit();
+    }
+
     // ── Read ──────────────────────────────────────────────────────────────
 
     getState(): GameState {
