@@ -109,17 +109,29 @@ const boardAdapter: BoardStoreAdapter = {
         // The order's goal is either a tier-N merge item (Acts 1/2) or a
         // GoalItem produced by FINAL_COMBINE (Act 3). Act 3's Order points
         // at motor as a placeholder — we MUST check for the GoalItem only.
+        //
+        // **Latch guard**: once we've fired `cb(order.id)` for a given
+        // order, the listener becomes inert until BoardScene calls the
+        // returned unsubscribe (which also resets `firedForOrderId`).
+        // Without this, `handleOrderComplete` running `store.addCoins(...)`
+        // re-enters the subscriber list synchronously, still sees the goal
+        // item in inventory, and recurses until the stack blows.
+        let firedForOrderId: string | null = null;
         const listener = () => {
             const state = store.getState();
             const order = getOrderForAct(state.currentAct);
             if (!order) return;
+            if (firedForOrderId === order.id) return;
             const isAct3 = order.actId === 'act3';
             const inv = state.inventory;
             if (isAct3) {
                 const hasGoal = inv.some(
                     (b) => b.kind === 'goal' && b.item.id === FINAL_COMBINE.output.itemId,
                 );
-                if (hasGoal) cb(order.id);
+                if (hasGoal) {
+                    firedForOrderId = order.id;
+                    cb(order.id);
+                }
                 return;
             }
             const hasTopTier = inv.some((b) =>
@@ -127,10 +139,16 @@ const boardAdapter: BoardStoreAdapter = {
                 && b.item.chainId === order.targetChainId
                 && b.item.tier >= getMaxTier(order.targetChainId),
             );
-            if (hasTopTier) cb(order.id);
+            if (hasTopTier) {
+                firedForOrderId = order.id;
+                cb(order.id);
+            }
         };
         store.subscribe(listener);
-        return () => store.unsubscribe(listener);
+        return () => {
+            store.unsubscribe(listener);
+            firedForOrderId = null;
+        };
     },
 };
 
@@ -312,9 +330,17 @@ function handleOrderComplete(orderId: string) {
     const actId = resolveActForOrder(orderId);
     if (!actId) return;
 
-    // Pay out per-order rewards if they're defined. Fields are optional so
-    // an order without rewards is a silent no-op. Coin chime only fires if
-    // we actually paid coins — keeps the audio signal meaningful.
+    // Tear down the board's order-complete subscription FIRST. Paying
+    // rewards below emits store changes; if the listener were still
+    // attached it would re-enter this handler synchronously and the
+    // stack would blow before we ever reached finishAct(). The listener
+    // also has an internal latch guard, but explicit unsubscribe is the
+    // primary defence.
+    game.board.stopOrder();
+
+    // Pay out per-order rewards if they're defined. Fields are optional
+    // so an order without rewards is a silent no-op. Coin chime only
+    // fires if we actually paid coins — keeps the audio signal meaningful.
     const order = getOrderForAct(actId);
     if (order?.coinReward && order.coinReward > 0) {
         store.addCoins(order.coinReward);
@@ -325,7 +351,6 @@ function handleOrderComplete(orderId: string) {
     }
 
     game.toast.show('Order complete — the story continues', 'success');
-    game.board.stopOrder();
     store.finishAct(actId);
 }
 
