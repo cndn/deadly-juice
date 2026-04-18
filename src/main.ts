@@ -160,6 +160,7 @@ const boardAdapter: BoardStoreAdapter = {
 const game = new Game(root, {
     boardAdapter,
     onOrderComplete: (orderId) => handleOrderComplete(orderId),
+    onHint: (msg) => { game.toast.show(msg, 'info'); },
 });
 
 // Dev-only hooks for Playwright play-tests. Gated on Vite's DEV flag so

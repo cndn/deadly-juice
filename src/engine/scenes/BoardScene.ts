@@ -18,6 +18,7 @@
  */
 
 import type { ChainId, MergeItem, Order } from '../../state/types';
+import { FINAL_COMBINE, getMaxTier } from '../../data/mergeChains';
 import { HUD } from '../ui/HUD';
 import { FTUE } from '../ui/FTUE';
 import { sound } from '../audio/Sound';
@@ -165,12 +166,24 @@ export interface BoardSceneOptions {
     store: BoardStoreAdapter;
     /** Invoked when an order's target item is produced on this board. */
     onOrderComplete: (orderId: string) => void;
+    /**
+     * Show a short transient message to the player. Called when a drop
+     * is a no-op but we can give the player actionable guidance (e.g.
+     * two max-tier blades dropped together — "Pair with a motor!").
+     * Optional; when absent the hint is silently skipped.
+     */
+    onHint?: (message: string) => void;
 }
 
 export class BoardScene {
     el: HTMLDivElement;
     private store: BoardStoreAdapter;
     private onOrderComplete: (orderId: string) => void;
+    private onHint: (message: string) => void;
+
+    /** Debounce for the "pair with X" hint — one toast per ~2.5 s. */
+    private lastHintAt = 0;
+    private static readonly HINT_DEBOUNCE_MS = 2500;
 
     private hud: HUD;
     private topbar: HTMLDivElement;
@@ -197,6 +210,7 @@ export class BoardScene {
     constructor(options: BoardSceneOptions) {
         this.store = options.store;
         this.onOrderComplete = options.onOrderComplete;
+        this.onHint = options.onHint ?? (() => { /* silently drop hints */ });
 
         this.el = document.createElement('div');
         this.el.className = 'screen board-screen';
@@ -652,9 +666,44 @@ export class BoardScene {
             this.playMergeVfx(targetCell, resultTier);
             return;
         }
-        // Neither mergeable nor combinable — fall back to swap.
+        // Neither mergeable nor combinable. If the player dropped two
+        // max-tier items of the cross-chain pair onto each other (e.g.
+        // whirlwind_blade onto whirlwind_blade), they're one step away
+        // from the goal but don't realise it — surface a guidance hint
+        // before the silent swap. Debounced so rapid drags don't spam.
+        this.maybeShowCrossChainHint(source, targetItem);
+
         this.store.swapItems(source.id, targetItem.id);
     };
+
+    /**
+     * If both items are at chain-max and the chain participates in a
+     * cross-chain final combine (Act 3 blade+power), tell the player
+     * what they actually need — the partner item from the OTHER chain.
+     * No-op for chains that don't participate in a cross combine.
+     */
+    private maybeShowCrossChainHint(a: MergeItem, b: MergeItem): void {
+        if (a.chainId !== b.chainId) return;
+        if (a.tier !== b.tier) return;
+        if (a.tier < getMaxTier(a.chainId)) return;
+
+        const combine = FINAL_COMBINE;
+        const partnerChain = a.chainId === combine.inputA.chainId
+            ? combine.inputB
+            : a.chainId === combine.inputB.chainId
+                ? combine.inputA
+                : null;
+        if (!partnerChain) return;
+
+        const now = Date.now();
+        if (now - this.lastHintAt < BoardScene.HINT_DEBOUNCE_MS) return;
+        this.lastHintAt = now;
+
+        const partnerLabel = partnerChain.chainId === 'blender_power'
+            ? 'Rage Chest · motor'
+            : 'Blade Chest · whirlwind blade';
+        this.onHint(`Already at top tier — pair with ${partnerLabel} to finish!`);
+    }
 
     private highlightTargets(source: MergeItem) {
         const items = this.store.getBoardItems();

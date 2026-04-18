@@ -20,6 +20,12 @@ export interface GameDeps {
     boardAdapter: import('./scenes/BoardScene').BoardStoreAdapter;
     /** Called when a board order is completed, forwarded from BoardScene. */
     onOrderComplete: (orderId: string) => void;
+    /**
+     * Transient toast shown by the scene when a drop gave the player
+     * actionable guidance (e.g. two max-tier blades — "Pair with a
+     * motor!"). main.ts wires this to `game.toast.show(msg, 'info')`.
+     */
+    onHint?: (msg: string) => void;
 }
 
 export class Game {
@@ -46,6 +52,7 @@ export class Game {
         this.board = new BoardScene({
             store: deps.boardAdapter,
             onOrderComplete: deps.onOrderComplete,
+            ...(deps.onHint ? { onHint: deps.onHint } : {}),
         });
         this.video = new VideoScene();
         this.toast = new Toast();
