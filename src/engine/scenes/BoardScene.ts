@@ -18,6 +18,23 @@
  */
 
 import type { ChainId, MergeItem, Order } from '../../state/types';
+import { HUD } from '../ui/HUD';
+import { FTUE } from '../ui/FTUE';
+import { sound } from '../audio/Sound';
+
+// ── Sound safety wrapper ────────────────────────────────────────────────────
+//
+// `Sound.ts` is owned by Agent C and may not exist or may export differently
+// in some merge sequences. The static import above resolves at compile time;
+// `safePlay` defends the call site from any runtime throws so a missing /
+// reshaped audio module never breaks the board.
+function safePlay(fn: () => void): void {
+    try {
+        fn();
+    } catch {
+        // Audio is non-essential — silently swallow.
+    }
+}
 
 // ── Chain metadata (zh-Hans labels + emoji fallbacks per CONTRACT.md) ────────
 
@@ -143,6 +160,7 @@ export class BoardScene {
     private store: BoardStoreAdapter;
     private onOrderComplete: (orderId: string) => void;
 
+    private hud: HUD;
     private topbar: HTMLDivElement;
     private orderSlot: HTMLDivElement;
     private grid: HTMLDivElement;
@@ -156,12 +174,25 @@ export class BoardScene {
     private unsubBoard: (() => void) | null = null;
     private unsubOrder: (() => void) | null = null;
 
+    /** FTUE overlay — instantiated lazily on first board entry. */
+    private ftue: FTUE | null = null;
+
+    /** Combo timing — used to detect rapid-fire merges. */
+    private lastMergeAt = 0;
+    private comboCount = 0;
+    private static readonly COMBO_WINDOW_MS = 500;
+
     constructor(options: BoardSceneOptions) {
         this.store = options.store;
         this.onOrderComplete = options.onOrderComplete;
 
         this.el = document.createElement('div');
         this.el.className = 'screen board-screen';
+
+        // HUD — owns its own subscription to the store. Mounted when the
+        // scene is shown, unmounted when it's hidden, so the listener is
+        // not retained across screen transitions.
+        this.hud = new HUD();
 
         // Top bar — order + nav
         this.topbar = document.createElement('div');
@@ -207,8 +238,27 @@ export class BoardScene {
     }
 
     mount(parent: HTMLElement) { parent.appendChild(this.el); }
-    show() { this.el.classList.add('is-active'); }
-    hide() { this.el.classList.remove('is-active'); }
+
+    show() {
+        this.el.classList.add('is-active');
+        // Mount HUD as the first child of the board screen so it sits above
+        // the topbar (the topbar is purely the order card + nav buttons).
+        // HUD.mount handles re-subscription idempotently.
+        this.hud.mount(this.el);
+        if (this.hud.el !== this.el.firstElementChild) {
+            this.el.insertBefore(this.hud.el, this.el.firstElementChild);
+        }
+    }
+
+    hide() {
+        this.el.classList.remove('is-active');
+        // Detach HUD + its store subscription. Listener leaks would compound
+        // every time we re-enter the board (4 acts → 4× extra refreshes).
+        this.hud.unmount();
+        // Tear down any in-flight FTUE so it doesn't paint over the next scene.
+        this.ftue?.dismiss();
+        this.ftue = null;
+    }
 
     setTopbarExtras(...nodes: HTMLElement[]) {
         for (const n of Array.from(this.topbar.children)) {
@@ -225,6 +275,10 @@ export class BoardScene {
     /**
      * Start playing an order. Subscribes to board + order events, renders
      * origins for the chain(s) this order needs.
+     *
+     * If this is the player's first ever board entry (act1 + no FTUE seen
+     * yet), seeds two tier-1 items in the leftmost cells of row 0 and
+     * triggers the drag-hint coachmark.
      */
     startOrder(order: Order) {
         this.stopOrder();
@@ -236,6 +290,11 @@ export class BoardScene {
         this.unsubOrder = this.store.onOrderComplete((orderId) => {
             if (orderId === order.id) this.onOrderComplete(orderId);
         });
+
+        // FTUE — only on act1, and only when the player has never seen it.
+        if (order.actId === 'act1' && !FTUE.hasBeenSeen()) {
+            this.maybeShowFtue(order);
+        }
     }
 
     stopOrder() {
@@ -266,12 +325,91 @@ export class BoardScene {
             btn.className = 'origin-btn';
             btn.dataset.chain = chainId;
             btn.innerHTML = `<span class="emoji">${CHAIN_EMOJI[chainId]}</span><span>${CHAIN_LABEL[chainId]}</span>`;
-            btn.addEventListener('click', () => {
-                const ok = this.store.spawnTier1(chainId);
-                if (!ok) this.flashFullBoard();
-            });
+            btn.addEventListener('click', () => this.handleSpawnClick(btn, chainId));
             this.origins.appendChild(btn);
         }
+    }
+
+    /**
+     * Origin-button click handler: snapshots board state to find the cell
+     * the new item lands in, plays the tap SFX, then animates a clone of
+     * the spawned item from the button to its destination cell.
+     *
+     * The real item is briefly hidden (opacity 0) for the duration of the
+     * arc so it appears to "land" exactly when the clone arrives. If spawn
+     * fails (board full), flashes the grid + plays the error SFX instead.
+     */
+    private handleSpawnClick(btn: HTMLButtonElement, chainId: ChainId): void {
+        // Snapshot the set of item ids currently on the board so we can
+        // identify the freshly spawned one after the store emits.
+        const beforeIds = new Set(this.store.getBoardItems().map((i) => i.id));
+
+        safePlay(() => sound.playTap());
+        const ok = this.store.spawnTier1(chainId);
+
+        if (!ok) {
+            this.flashFullBoard();
+            safePlay(() => sound.playError());
+            return;
+        }
+
+        // The store's emit synchronously triggered renderItems — the new
+        // node is already in the DOM at its final cell. Find it by id-diff.
+        const after = this.store.getBoardItems();
+        const fresh = after.find((i) => !beforeIds.has(i.id));
+        if (!fresh) return;
+        const node = this.itemNodes.get(fresh.id);
+        const cell = this.cellEls[fresh.y]?.[fresh.x];
+        if (!node || !cell) return;
+
+        this.animateSpawnDrop(node, btn, cell);
+    }
+
+    /**
+     * Animate `node` from a clone positioned at `btn` to its current
+     * resting cell. The real `node` is faded in at the end of the arc.
+     */
+    private animateSpawnDrop(node: HTMLDivElement, btn: HTMLElement, cell: HTMLElement): void {
+        const btnRect = btn.getBoundingClientRect();
+        const cellRect = cell.getBoundingClientRect();
+
+        const ghost = node.cloneNode(true) as HTMLElement;
+        ghost.classList.add('spawn-ghost');
+        ghost.style.left = `${btnRect.left + btnRect.width / 2}px`;
+        ghost.style.top = `${btnRect.top + btnRect.height / 2}px`;
+        document.body.appendChild(ghost);
+
+        // Hide the real item until the ghost lands; without this the player
+        // sees the item teleport into place AND a clone fly to it.
+        node.style.opacity = '0';
+
+        const dx = (cellRect.left + cellRect.width / 2) - (btnRect.left + btnRect.width / 2);
+        const dy = (cellRect.top + cellRect.height / 2) - (btnRect.top + btnRect.height / 2);
+
+        const anim = ghost.animate(
+            [
+                { transform: 'translate(-50%, -50%) scale(0.7)', opacity: 0.6 },
+                { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(1)`, opacity: 1 },
+            ],
+            {
+                duration: 250,
+                easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+                fill: 'forwards',
+            },
+        );
+        anim.onfinish = () => {
+            ghost.remove();
+            node.style.opacity = '';
+            // Subtle settle bounce on the real item.
+            node.animate(
+                [
+                    { transform: 'scale(0.85)' },
+                    { transform: 'scale(1.06)' },
+                    { transform: 'scale(1)' },
+                ],
+                { duration: 180, easing: 'ease-out' },
+            );
+        };
     }
 
     private flashFullBoard() {
@@ -279,6 +417,39 @@ export class BoardScene {
             [{ filter: 'brightness(1)' }, { filter: 'brightness(1.6) saturate(1.4)' }, { filter: 'brightness(1)' }],
             { duration: 280 },
         );
+    }
+
+    // ── FTUE (first-time user experience) ───────────────────────────────
+
+    /**
+     * Seed the board with two tier-1 items in the first two free cells
+     * (typically (0,0) and (1,0) on a clean board) and mount the drag-hint
+     * overlay between them. Called once, the first time the player ever
+     * enters the act1 board.
+     *
+     * The store-side `findFreeCell` walks rows left-to-right, top-to-bottom,
+     * so placement is deterministic on entry. We re-read the inventory
+     * after the spawn calls to pick up the actual coordinates rather than
+     * assuming them — robust against any change in the placement strategy.
+     */
+    private maybeShowFtue(order: Order): void {
+        // Defer one frame so the freshly-rendered cells have laid out and
+        // their getBoundingClientRect()s are accurate for the hand path.
+        requestAnimationFrame(() => {
+            this.store.spawnTier1(order.targetChainId);
+            this.store.spawnTier1(order.targetChainId);
+
+            const items = this.store.getBoardItems();
+            if (items.length < 2) return;
+            const a = items[0];
+            const b = items[1];
+            const cellA = this.cellEls[a.y]?.[a.x];
+            const cellB = this.cellEls[b.y]?.[b.x];
+            if (!cellA || !cellB) return;
+
+            this.ftue = new FTUE();
+            this.ftue.showDragHint(this.el, cellA, cellB);
+        });
     }
 
     // ── Item rendering ─────────────────────────────────────────────────
@@ -450,8 +621,16 @@ export class BoardScene {
             return;
         }
         if (this.store.canMerge(source, targetItem)) {
+            // Capture the tier the merge will produce BEFORE the store mutates.
+            // Cross-chain combine (motor + whirlwind_blade) doesn't follow the
+            // simple +1 rule — fall back to the higher input tier in that case.
+            const isSameChain = source.chainId === targetItem.chainId;
+            const resultTier = isSameChain
+                ? Math.max(source.tier, targetItem.tier) + 1
+                : Math.max(source.tier, targetItem.tier);
+
             this.store.mergeItems(source.id, targetItem.id);
-            this.playMergeVfx(targetCell);
+            this.playMergeVfx(targetCell, resultTier);
             return;
         }
         // Same chain but not mergeable, or different chain — fall back to swap
@@ -485,7 +664,7 @@ export class BoardScene {
         }
     }
 
-    private playMergeVfx(cell: HTMLElement) {
+    private playMergeVfx(cell: HTMLElement, tier: number) {
         const item = cell.querySelector('.merge-item') as HTMLElement | null;
         if (item) {
             item.classList.remove('is-popping');
@@ -494,20 +673,57 @@ export class BoardScene {
             item.classList.add('is-popping');
             item.addEventListener('animationend', () => item.classList.remove('is-popping'), { once: true });
         }
-        for (let i = 0; i < 6; i++) {
+
+        // Sparkles scale with tier — 6 base + 2 per tier. Tier 2 → 10,
+        // tier 5 (hydraulic_shears) → 16. Cap at 24 to avoid runaway perf.
+        const sparkleCount = Math.min(24, 6 + tier * 2);
+        for (let i = 0; i < sparkleCount; i++) {
             const spark = document.createElement('div');
             spark.className = 'merge-sparkle';
-            const angle = (i / 6) * Math.PI * 2;
-            const dist = 28 + Math.random() * 12;
+            const angle = (i / sparkleCount) * Math.PI * 2;
+            const dist = 28 + tier * 4 + Math.random() * 12;
             spark.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
             spark.style.setProperty('--dy', `${Math.sin(angle) * dist}px`);
             cell.appendChild(spark);
             setTimeout(() => spark.remove(), 520);
         }
+
+        safePlay(() => sound.playMerge(tier));
+
+        // Combo detection — two merges within COMBO_WINDOW_MS bumps the
+        // counter. A combo of 2+ floats a "COMBO ×N!" tag from the cell.
+        const now = performance.now();
+        if (now - this.lastMergeAt < BoardScene.COMBO_WINDOW_MS) {
+            this.comboCount += 1;
+            if (this.comboCount >= 2) this.spawnComboFloat(cell, this.comboCount);
+        } else {
+            this.comboCount = 1;
+        }
+        this.lastMergeAt = now;
+    }
+
+    /** Float a "COMBO ×N!" text up from `cell`, fade + drift, ~700ms. */
+    private spawnComboFloat(cell: HTMLElement, count: number): void {
+        const float = document.createElement('div');
+        float.className = 'combo-float';
+        float.textContent = `COMBO ×${count}!`;
+        cell.appendChild(float);
+        const anim = float.animate(
+            [
+                { transform: 'translate(-50%, -50%) scale(0.6)', opacity: 0 },
+                { transform: 'translate(-50%, -120%) scale(1.2)', opacity: 1, offset: 0.4 },
+                { transform: 'translate(-50%, -200%) scale(1)', opacity: 0 },
+            ],
+            { duration: 700, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+        );
+        anim.onfinish = () => float.remove();
     }
 
     destroy() {
         this.stopOrder();
+        this.hud.unmount();
+        this.ftue?.dismiss();
+        this.ftue = null;
         this.el.remove();
     }
 }

@@ -23,12 +23,14 @@
 import './style.css';
 import { Game } from './engine/Game';
 import type { BoardStoreAdapter } from './engine/scenes/BoardScene';
-import type { ActId, BoardItem, MergeItem, Order, StoryBeat } from './state/types';
+import type { ActId, BoardItem, CharacterId, MergeItem, Order, StoryBeat } from './state/types';
 import { store } from './state/store';
 import { BEATS } from './data/story';
 import { getOrderForAct } from './data/orders';
 import { canMerge, spawnFromOrigin, type OriginId } from './data/mergeLogic';
 import { FINAL_COMBINE, getMaxTier } from './data/mergeChains';
+import { SHOTS, type ShotPrompt } from './data/videos';
+import { sound } from './engine/audio/Sound';
 
 // ── Act metadata (CONTRACT.md §Acts) ────────────────────────────────────────
 
@@ -40,6 +42,43 @@ const ACT_TITLE: Record<ActId, string> = {
     act3: '捉奸在「盘」',
     act4: '女王的诞生',
 };
+
+// ── Video shot lookup (for cross-fade preload + speaker label) ──────────────
+//
+// SHOTS is the source of truth for everything-about-a-shot (CONTRACT.md
+// §Shot manifest). We index by mp4 filename so lookups from a StoryBeat
+// (which only carries `videoFile`) are O(1) and fail loud if the manifest
+// drifts.
+
+const SHOT_BY_FILE = new Map<string, ShotPrompt>(SHOTS.map((s) => [s.file, s]));
+
+/** Display name shown above a video caption. zh-Hans, matches CONTRACT.md. */
+const CHARACTER_DISPLAY_NAME: Record<CharacterId, string> = {
+    apple: '苹果',
+    banana: '香蕉',
+    cherry: '樱桃',
+    lemon: '柠檬',
+};
+
+/**
+ * Resolve the speaker label for a video caption from a SHOTS entry. The
+ * public ShotPrompt strips `speakerName` (it's a composer-only field), so
+ * we derive it from `subjects[0]` which is `{characterId}-{mood}` per the
+ * CONTRACT.md asset convention. Returns `null` for non-spoken shots so the
+ * caption renders without a speaker pill.
+ */
+function resolveSpeakerForShot(shot: ShotPrompt | undefined): string | null {
+    if (!shot || !shot.spokenLine || shot.subjects.length === 0) return null;
+    // subjects[0] is `apple-worried`, `cherry-flirty`, etc. Split on the
+    // first dash; rest is mood and irrelevant here.
+    const head = shot.subjects[0]?.split('-', 1)[0] ?? '';
+    if (!isCharacterId(head)) return null;
+    return CHARACTER_DISPLAY_NAME[head];
+}
+
+function isCharacterId(s: string): s is CharacterId {
+    return s === 'apple' || s === 'banana' || s === 'cherry' || s === 'lemon';
+}
 
 // ── Root mount ──────────────────────────────────────────────────────────────
 
@@ -169,6 +208,9 @@ titleEl.innerHTML = `
 `;
 game.registerScreen('title', titleEl);
 titleEl.querySelector('[data-action="start"]')?.addEventListener('click', () => {
+    // First user gesture — unlock the WebAudio context. Must happen in
+    // the click handler (not later) or iOS silently refuses to play SFX.
+    sound.init();
     startStory();
 });
 
@@ -245,11 +287,23 @@ async function renderCurrent(): Promise<void> {
             lastRenderKey = key;
             game.gotoScreen('video');
             const file = beat.videoFile ?? `${beat.actId}.mp4`;
+            const shot = SHOT_BY_FILE.get(file);
+            const speaker = resolveSpeakerForShot(shot);
             try {
-                await game.video.play(file, {
+                const playPromise = game.video.play(file, {
                     startMuted: false,
                     caption: beat.text,
+                    ...(speaker ? { speaker } : {}),
                 });
+                // Cross-fade prep: if the next beat is also a video, decode
+                // it into the background buffer NOW so the next play() can
+                // swap with no black gap. Cheap if already preloaded.
+                const nextBeat = BEATS[state.currentBeatIndex + 1];
+                if (nextBeat?.kind === 'video') {
+                    const nextFile = nextBeat.videoFile ?? `${nextBeat.actId}.mp4`;
+                    game.video.preload(nextFile);
+                }
+                await playPromise;
             } finally {
                 videoInProgress = false;
             }
@@ -295,6 +349,19 @@ async function renderCurrent(): Promise<void> {
 function handleOrderComplete(orderId: string) {
     const actId = resolveActForOrder(orderId);
     if (!actId) return;
+
+    // Pay out per-order rewards if they're defined. Fields are optional so
+    // an order without rewards is a silent no-op. Coin chime only fires if
+    // we actually paid coins — keeps the audio signal meaningful.
+    const order = getOrderForAct(actId);
+    if (order?.coinReward && order.coinReward > 0) {
+        store.addCoins(order.coinReward);
+        try { sound.playCoin(); } catch { /* non-essential */ }
+    }
+    if (order?.gemReward && order.gemReward > 0) {
+        store.addGems(order.gemReward);
+    }
+
     game.toast.show('任务完成 · 剧情继续', 'success');
     game.board.stopOrder();
     store.finishAct(actId);

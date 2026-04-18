@@ -8,6 +8,17 @@
  * Invalid actions (merging two incompatible items, removing an unknown id,
  * etc.) return `false` rather than throwing — the UI can silently ignore
  * them or play a "nope" sfx.
+ *
+ * ── Persistence ────────────────────────────────────────────────────────────
+ * The store auto-saves a *narrow* subset of state to `localStorage[STORAGE_KEY]`
+ * on every emit, debounced to one write per `WRITE_DEBOUNCE_MS`. The
+ * subset (see `PersistedV1`) intentionally excludes:
+ *   - `screen`     — always boots to 'title' (resume flow handled elsewhere)
+ *   - `inventory`  — per-act / per-board scratch state, re-seeded on entry
+ *   - `maxEnergy`  — config, not user data
+ * On boot the constructor hydrates from localStorage with try/catch — a
+ * malformed blob logs and starts fresh, never crashes. Unknown extra
+ * fields are tolerated so the schema can grow without breaking old saves.
  */
 
 import type {
@@ -27,9 +38,25 @@ import {
 
 // ── Config ────────────────────────────────────────────────────────────────
 
-const MAX_ENERGY = 100;
+const MAX_ENERGY = 30;
+const STORAGE_KEY = 'dj:v1';
+const WRITE_DEBOUNCE_MS = 200;
 
 type Listener = (state: GameState) => void;
+
+/**
+ * Persisted shape (v1). Narrow subset of GameState — intentionally omits
+ * transient fields. Schema is forward-compatible: unknown extra fields on
+ * the loaded blob are ignored, missing fields fall back to defaults.
+ */
+interface PersistedV1 {
+    currentAct: ActId;
+    currentBeatIndex: number;
+    completedActs: ActId[];
+    coins: number;
+    gems: number;
+    energy: number;
+}
 
 // ── Store ─────────────────────────────────────────────────────────────────
 
@@ -40,11 +67,27 @@ class GameStore {
         currentBeatIndex: 0,
         inventory: [],
         completedActs: [],
+        coins: 0,
+        gems: 0,
         energy: MAX_ENERGY,
         maxEnergy: MAX_ENERGY,
     };
 
     private listeners: Set<Listener> = new Set();
+    private writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    constructor() {
+        this.hydrateFromStorage();
+        // Self-subscribe so every state change schedules a debounced write.
+        // The persistence listener is added *after* hydration so the act of
+        // hydrating doesn't trigger an immediate write-back.
+        this.listeners.add(() => this.scheduleWrite());
+    }
+
+    /** Public read-only view of the energy cap. */
+    get maxEnergy(): number {
+        return this.state.maxEnergy;
+    }
 
     // ── Read ──────────────────────────────────────────────────────────────
 
@@ -200,9 +243,34 @@ class GameStore {
         return false;
     }
 
+    // ── Currencies ────────────────────────────────────────────────────────
+
+    /** Bump coins (no-op for non-positive amounts). */
+    addCoins(amount: number): void {
+        if (amount <= 0) return;
+        this.state.coins += amount;
+        this.emit();
+    }
+
+    /** Spend coins. Returns false if insufficient (state untouched). */
+    spendCoins(amount: number): boolean {
+        if (amount < 0) return false;
+        if (this.state.coins < amount) return false;
+        this.state.coins -= amount;
+        this.emit();
+        return true;
+    }
+
+    /** Bump gems (no-op for non-positive amounts). */
+    addGems(amount: number): void {
+        if (amount <= 0) return;
+        this.state.gems += amount;
+        this.emit();
+    }
+
     // ── Energy ────────────────────────────────────────────────────────────
 
-    /** Spend energy (returns false if insufficient). */
+    /** Spend energy (returns false if insufficient — state untouched). */
     spendEnergy(amount: number): boolean {
         if (amount < 0) return false;
         if (this.state.energy < amount) return false;
@@ -211,11 +279,105 @@ class GameStore {
         return true;
     }
 
-    /** Restore energy up to maxEnergy. */
-    refillEnergy(amount: number): void {
+    /**
+     * Restore energy up to `maxEnergy`. Used by:
+     *   - merge refunds (a successful merge gives back the spent unit)
+     *   - daily login grant
+     *   - rewarded ads
+     * Caps at `maxEnergy` — never overflows.
+     */
+    refundEnergy(amount: number): void {
         if (amount <= 0) return;
-        this.state.energy = Math.min(this.state.maxEnergy, this.state.energy + amount);
+        const next = Math.min(this.state.maxEnergy, this.state.energy + amount);
+        if (next === this.state.energy) return;
+        this.state.energy = next;
         this.emit();
+    }
+
+    // ── Persistence ───────────────────────────────────────────────────────
+
+    /**
+     * Read `dj:v1` from localStorage and merge the persisted subset into
+     * `this.state`. Tolerates: missing key, parse errors, unknown extra
+     * fields, missing expected fields. Logs and continues on failure —
+     * never throws. Runs once from constructor *before* the persistence
+     * listener is registered, so hydration itself does not trigger a write.
+     */
+    private hydrateFromStorage(): void {
+        if (typeof localStorage === 'undefined') return;
+        let raw: string | null;
+        try {
+            raw = localStorage.getItem(STORAGE_KEY);
+        } catch (err) {
+            // Private mode / quota / disabled — skip persistence entirely.
+            console.warn('[store] localStorage read failed; starting fresh', err);
+            return;
+        }
+        if (!raw) return;
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw);
+        } catch (err) {
+            console.warn('[store] save blob unparseable; starting fresh', err);
+            return;
+        }
+        if (!parsed || typeof parsed !== 'object') return;
+
+        // Field-by-field validation. Anything that fails its check is
+        // silently dropped (fall back to default). Unknown fields ignored.
+        const p = parsed as Record<string, unknown>;
+
+        if (isActId(p.currentAct)) {
+            this.state.currentAct = p.currentAct;
+        }
+        if (typeof p.currentBeatIndex === 'number' && Number.isFinite(p.currentBeatIndex)) {
+            // Clamp to valid range so a stale save can't OOB the BEATS array.
+            const idx = Math.max(0, Math.min(BEATS.length, Math.floor(p.currentBeatIndex)));
+            this.state.currentBeatIndex = idx;
+        }
+        if (Array.isArray(p.completedActs)) {
+            this.state.completedActs = p.completedActs.filter(isActId);
+        }
+        if (typeof p.coins === 'number' && Number.isFinite(p.coins)) {
+            this.state.coins = Math.max(0, Math.floor(p.coins));
+        }
+        if (typeof p.gems === 'number' && Number.isFinite(p.gems)) {
+            this.state.gems = Math.max(0, Math.floor(p.gems));
+        }
+        if (typeof p.energy === 'number' && Number.isFinite(p.energy)) {
+            this.state.energy = Math.max(
+                0,
+                Math.min(this.state.maxEnergy, Math.floor(p.energy)),
+            );
+        }
+    }
+
+    /** Debounced write — coalesces bursts of emits (e.g. during a merge cascade). */
+    private scheduleWrite(): void {
+        if (typeof localStorage === 'undefined') return;
+        if (this.writeTimer !== null) return;
+        this.writeTimer = setTimeout(() => {
+            this.writeTimer = null;
+            this.writeNow();
+        }, WRITE_DEBOUNCE_MS);
+    }
+
+    private writeNow(): void {
+        const blob: PersistedV1 = {
+            currentAct: this.state.currentAct,
+            currentBeatIndex: this.state.currentBeatIndex,
+            completedActs: [...this.state.completedActs],
+            coins: this.state.coins,
+            gems: this.state.gems,
+            energy: this.state.energy,
+        };
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(blob));
+        } catch (err) {
+            // Quota exceeded / private mode — log once per failure, don't throw.
+            console.warn('[store] localStorage write failed', err);
+        }
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────
@@ -234,6 +396,14 @@ class GameStore {
         this.state.inventory.splice(lo, 1);
         this.state.inventory.push(replacement);
     }
+}
+
+// ── Type guards ────────────────────────────────────────────────────────────
+
+const ACT_IDS: readonly ActId[] = ['act1', 'act2', 'act3', 'act4'] as const;
+
+function isActId(value: unknown): value is ActId {
+    return typeof value === 'string' && (ACT_IDS as readonly string[]).includes(value);
 }
 
 // ── Singleton ─────────────────────────────────────────────────────────────

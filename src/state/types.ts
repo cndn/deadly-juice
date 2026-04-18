@@ -35,6 +35,14 @@ export interface Order {
     targetTier: number;
     /** zh-Hans in-narrative description. */
     description: string;
+    /**
+     * Coins awarded on order completion. Optional — omit / 0 means no payout.
+     * Wired through by the board scene calling `store.addCoins(order.coinReward)`
+     * once the goal item appears in inventory.
+     */
+    coinReward?: number;
+    /** Gems awarded on order completion (optional). */
+    gemReward?: number;
 }
 
 export interface StoryBeat {
@@ -92,16 +100,23 @@ export type Screen = 'title' | 'story' | 'board' | 'outro';
 
 /** Running game state. */
 export interface GameState {
-    /** Which top-level screen is active. */
+    /** Which top-level screen is active. NOT persisted — always boots to title. */
     screen: Screen;
     /** Which act is currently playing. */
     currentAct: ActId;
     /** Index into BEATS (flat list across all acts). */
     currentBeatIndex: number;
-    /** Current act's board inventory (merge items + any goal items built). */
+    /**
+     * Current act's board inventory (merge items + any goal items built).
+     * NOT persisted — per-act, transient. Re-seeded on each `startBoard`.
+     */
     inventory: BoardItem[];
     /** Act IDs that have been fully completed (goal item built). */
     completedActs: ActId[];
+    /** Soft currency — earned from order completion / merges. */
+    coins: number;
+    /** Hard currency — earned from chapter completions / IAP / ad rewards. */
+    gems: number;
     /** Player energy — each spawn/merge action costs 1. */
     energy: number;
     /** Energy cap. */
