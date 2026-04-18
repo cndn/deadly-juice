@@ -376,6 +376,28 @@ export class BoardScene {
         if (!ok) {
             this.flashFullBoard();
             safePlay(() => sound.playError());
+            // Distinguish "already have top tier of a cross-combine chain"
+            // from "board is actually full" — the first is the common case
+            // during Act 3 when the player keeps tapping after the blade
+            // or motor is built. Either message also debounces via the
+            // same hint latch inside BoardScene.
+            const items = this.store.getBoardItems();
+            const hasTopTier = items.some(
+                (m) => m.chainId === chainId && m.tier >= getMaxTier(chainId),
+            );
+            if (hasTopTier) {
+                const partner = chainId === FINAL_COMBINE.inputA.chainId
+                    ? FINAL_COMBINE.inputB
+                    : chainId === FINAL_COMBINE.inputB.chainId
+                        ? FINAL_COMBINE.inputA
+                        : null;
+                if (partner) {
+                    const partnerLabel = partner.chainId === 'blender_power'
+                        ? 'Rage Chest · motor'
+                        : 'Blade Chest · whirlwind blade';
+                    this.onHint(`Already built — focus on ${partnerLabel}.`);
+                }
+            }
             return;
         }
 

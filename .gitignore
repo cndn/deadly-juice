@@ -35,3 +35,4 @@ repro-blade-drag.mts
 repro-blade-real-merge.mts
 repro-full-run.mts
 repro-double-blade.mts
+repro-softlock-retry.mts

@@ -80,12 +80,37 @@ const ORIGIN_BY_CHAIN: Record<string, OriginId> = {
     blender_blade: 'blade_origin',
 };
 
+/**
+ * Chain IDs that participate in the Act 3 cross-chain final combine.
+ * Each of these chains only ever needs ONE top-tier instance on the
+ * board — the second one is pure waste and, crucially, eats a cell
+ * that the OTHER sub-chain may need to finish building. A stress-test
+ * agent produced a real softlock by spawning 28× T3 whirlwind_blades,
+ * leaving no room for a motor. Refusing to over-produce the terminal
+ * tier of a cross-combine chain makes that softlock unrepresentable.
+ */
+const CROSS_COMBINE_CHAINS = new Set<string>(['blender_power', 'blender_blade']);
+
 const boardAdapter: BoardStoreAdapter = {
     getBoardItems: () => getMergeItems(),
     spawnTier1: (chainId) => {
         const originId = ORIGIN_BY_CHAIN[chainId];
         if (!originId) return false;
         const items = getMergeItems();
+
+        // Softlock guard: for sub-chains whose only use for the top tier
+        // is to cross-combine with another chain's goal, don't allow a
+        // second top-tier to accumulate. The player already has what
+        // they need — spawning more just starves the partner sub-chain
+        // of board space.
+        if (CROSS_COMBINE_CHAINS.has(chainId)) {
+            const maxTier = getMaxTier(chainId);
+            const hasTopTier = items.some(
+                (m) => m.chainId === chainId && m.tier >= maxTier,
+            );
+            if (hasTopTier) return false;
+        }
+
         const cell = findFreeCell(items);
         if (!cell) return false;
         const item = spawnFromOrigin(originId);
