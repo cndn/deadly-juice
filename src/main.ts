@@ -30,6 +30,7 @@ import { getOrderForAct } from './data/orders';
 import { canMerge, canFinalCombine, spawnFromOrigin, type OriginId } from './data/mergeLogic';
 import { FINAL_COMBINE, getMaxTier } from './data/mergeChains';
 import { sound } from './engine/audio/Sound';
+import { isStudioMode, getStudioShot, videoUrl as resolveVideoUrl } from './template-override';
 
 // ── Act metadata (CONTRACT.md §Acts) ────────────────────────────────────────
 
@@ -44,8 +45,13 @@ const ACT_TITLE: Record<ActId, string> = {
 
 // ── Root mount ──────────────────────────────────────────────────────────────
 
-const root = document.getElementById('root');
-if (!root) throw new Error('No #root element — did index.html change?');
+// Accept `game-root` as a fallback — the game-studio preview wraps the
+// engine in `<div id="game-root">` whereas the standalone index.html uses
+// `#root`. Matching either keeps both contexts working without a second
+// bundle.
+const root =
+    document.getElementById('root') ?? document.getElementById('game-root');
+if (!root) throw new Error('No #root or #game-root element — did index.html change?');
 
 // ── Store adapter for BoardScene ────────────────────────────────────────────
 //
@@ -206,13 +212,28 @@ if (import.meta.env.DEV) {
 
 const titleEl = document.createElement('div');
 titleEl.className = 'screen title-screen';
+// When running under the game studio, meta.title/description/tagline on
+// window.GAME_TEMPLATE override the default branding so a remixed template
+// shows its own identity instead of "Deadly Juice · A Fruit Noir".
+const tplMeta = (window as unknown as {
+    GAME_TEMPLATE?: {
+        meta?: { title?: string; subtitle?: string; tagline?: string; description?: string };
+    };
+}).GAME_TEMPLATE?.meta;
+const titleMain = tplMeta?.title ?? 'Deadly Juice';
+const titleSub = tplMeta?.subtitle ?? 'A Fruit Noir';
+const titleTagline = tplMeta?.tagline ?? tplMeta?.description
+    ?? "She was the sweetest apple.<br/>Until she found cherry juice<br/>on her husband's collar.";
+const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c] ?? c));
 titleEl.innerHTML = `
   <div class="title-cover" aria-hidden="true">
     <span style="position: relative; z-index: 1;">🍎🍌🍒🍋</span>
   </div>
-  <h1 class="title-main">Deadly Juice</h1>
-  <p class="title-sub">A Fruit Noir</p>
-  <p class="title-tagline">She was the sweetest apple.<br/>Until she found cherry juice<br/>on her husband's collar.</p>
+  <h1 class="title-main">${escapeHtml(titleMain)}</h1>
+  <p class="title-sub">${escapeHtml(titleSub)}</p>
+  <p class="title-tagline">${titleTagline}</p>
   <button class="btn-primary" type="button" data-action="start">Start</button>
 `;
 game.registerScreen('title', titleEl);
@@ -300,25 +321,44 @@ async function renderCurrent(): Promise<void> {
             if (videoInProgress) return;
             videoInProgress = true;
             lastRenderKey = key;
-            game.gotoScreen('video');
             const file = beat.videoFile ?? `${beat.actId}.mp4`;
+            const shotId = file.replace(/\.mp4$/i, '');
+            // Studio mode: if the worker has regenerated this shot via
+            // Sora 2 Fast, the template's videoUrl now points at the
+            // per-session R2 render — play it as video. If not (videoUrl
+            // still points at the default /videos/ path that resolves to
+            // the original fruit render), fall back to a static shot card
+            // built from the remixed text + character portraits so the
+            // narrative stays coherent with the new theme.
+            const studioShot = isStudioMode()
+                ? getStudioShot(shotId)
+                : null;
+            const resolvedUrl = resolveVideoUrl(shotId, file);
+            const isOriginalFruitVideo =
+                /\/game-studio\/deadly-juice\/videos\//.test(resolvedUrl);
+            const useShotCard = studioShot !== null && isOriginalFruitVideo;
             try {
-                // English pivot: Sora 2 shots now carry their own burned-in
-                // English subtitle. The DOM caption overlay was a bilingual
-                // crutch — omit both caption and speaker fields so the
-                // video frame is the single source of truth for copy.
-                const playPromise = game.video.play(file, {
-                    startMuted: false,
-                });
-                // Cross-fade prep: if the next beat is also a video, decode
-                // it into the background buffer NOW so the next play() can
-                // swap with no black gap. Cheap if already preloaded.
-                const nextBeat = BEATS[state.currentBeatIndex + 1];
-                if (nextBeat?.kind === 'video') {
-                    const nextFile = nextBeat.videoFile ?? `${nextBeat.actId}.mp4`;
-                    game.video.preload(nextFile);
+                if (useShotCard) {
+                    // Swap in the card scene — no video element created so
+                    // the original fruit frames never touch the DOM.
+                    game.gotoScreen('video');
+                    game.shotCard.show();
+                    await game.shotCard.play(studioShot!);
+                } else {
+                    game.gotoScreen('video');
+                    const playPromise = game.video.play(file, {
+                        startMuted: false,
+                    });
+                    // Cross-fade prep: if the next beat is also a video,
+                    // decode it into the background buffer NOW so the next
+                    // play() can swap with no black gap.
+                    const nextBeat = BEATS[state.currentBeatIndex + 1];
+                    if (nextBeat?.kind === 'video') {
+                        const nextFile = nextBeat.videoFile ?? `${nextBeat.actId}.mp4`;
+                        game.video.preload(nextFile);
+                    }
+                    await playPromise;
                 }
-                await playPromise;
             } finally {
                 videoInProgress = false;
             }
@@ -483,6 +523,11 @@ if (initial.currentBeatIndex > 0) {
 } else {
     game.gotoScreen('title');
 }
+
+// Signal the game-studio preview iframe that the engine has booted. In any
+// other host (dev, direct browse, deployed app) the callback is absent and
+// this is a no-op.
+(window as unknown as { __GAME_STUDIO_BOOT__?: () => void }).__GAME_STUDIO_BOOT__?.();
 
 // Debug handle
 (window as unknown as { juice?: unknown }).juice = {

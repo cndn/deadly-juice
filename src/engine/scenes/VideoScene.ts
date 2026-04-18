@@ -37,8 +37,15 @@ export interface VideoPlayOptions {
     startMuted?: boolean;
 }
 
+import { videoUrl, getStudioShot, isStudioMode } from '../../template-override';
+
 /** Cross-fade duration kept in lockstep with inline style transitions. */
 const CROSSFADE_MS = 180;
+
+/** `s1_arrival.mp4` → `s1_arrival`. Leaves already-trimmed ids untouched. */
+function shotIdFromFile(file: string): string {
+    return file.replace(/\.mp4$/i, '');
+}
 
 export class VideoScene {
     el: HTMLDivElement;
@@ -56,6 +63,15 @@ export class VideoScene {
 
     private skipBtn: HTMLButtonElement;
     private missingEl: HTMLDivElement;
+    /**
+     * Bottom-third overlay that mirrors the Sora 2 shot's burned-in
+     * English subtitle. Sora 2 Fast drops the subtitle text out of ~20-30%
+     * of generated frames — the DOM overlay guarantees it's always legible
+     * regardless of what the video frame actually rendered.
+     */
+    private overlayEl: HTMLDivElement;
+    private speakerEl: HTMLDivElement;
+    private spokenEl: HTMLDivElement;
 
     /** Resolver for the in-flight play() promise — cleared on settle. */
     private resolveCurrent: (() => void) | null = null;
@@ -90,6 +106,98 @@ export class VideoScene {
         this.missingEl.style.display = 'none';
         this.missingEl.textContent = 'Video not ready — skipping';
         this.el.appendChild(this.missingEl);
+
+        // TikTok-style overlay (studio-mode only).
+        this.overlayEl = document.createElement('div');
+        this.overlayEl.className = 'video-overlay';
+        Object.assign(this.overlayEl.style, {
+            position: 'absolute',
+            left: '0',
+            right: '0',
+            bottom: '22%',
+            zIndex: '3',
+            padding: '0 16px',
+            display: 'none',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '6px',
+            pointerEvents: 'none',
+            textAlign: 'center',
+        } satisfies Partial<CSSStyleDeclaration>);
+        this.el.appendChild(this.overlayEl);
+
+        this.speakerEl = document.createElement('div');
+        Object.assign(this.speakerEl.style, {
+            color: '#f5c35a',
+            fontFamily: 'Inter, system-ui, sans-serif',
+            fontSize: '11px',
+            fontWeight: '700',
+            letterSpacing: '0.2em',
+            textTransform: 'uppercase',
+            textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+            display: 'none',
+        } satisfies Partial<CSSStyleDeclaration>);
+        this.overlayEl.appendChild(this.speakerEl);
+
+        const bigEl = document.createElement('div');
+        bigEl.className = 'video-overlay-main';
+        Object.assign(bigEl.style, {
+            fontFamily: 'Impact, "Arial Black", system-ui, sans-serif',
+            fontWeight: '900',
+            fontSize: 'clamp(24px, 6.5vw, 38px)',
+            lineHeight: '1.05',
+            letterSpacing: '0.015em',
+            color: '#fff',
+            textShadow:
+                '0 2px 0 #000, 0 -2px 0 #000, 2px 0 0 #000, -2px 0 0 #000, 0 4px 12px rgba(0,0,0,0.95)',
+            padding: '8px 14px',
+            maxWidth: '92%',
+        } satisfies Partial<CSSStyleDeclaration>);
+        this.overlayEl.appendChild(bigEl);
+
+        this.spokenEl = document.createElement('div');
+        Object.assign(this.spokenEl.style, {
+            color: 'rgba(255,255,255,0.95)',
+            fontFamily: 'Inter, system-ui, sans-serif',
+            fontSize: '14px',
+            fontStyle: 'italic',
+            lineHeight: '1.35',
+            textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+            maxWidth: '90%',
+            display: 'none',
+        } satisfies Partial<CSSStyleDeclaration>);
+        this.overlayEl.appendChild(this.spokenEl);
+    }
+
+    /** Paint the studio-mode overlay for a given shotId. Hides when in non-studio. */
+    private applyOverlayFor(shotId: string): void {
+        if (!isStudioMode()) {
+            this.overlayEl.style.display = 'none';
+            return;
+        }
+        const shot = getStudioShot(shotId);
+        if (!shot) {
+            this.overlayEl.style.display = 'none';
+            return;
+        }
+        const bigEl = this.overlayEl.querySelector<HTMLDivElement>(
+            '.video-overlay-main',
+        );
+        if (bigEl) bigEl.textContent = shot.englishOverlay;
+
+        if (shot.speakerName) {
+            this.speakerEl.style.display = '';
+            this.speakerEl.textContent = shot.speakerName;
+        } else {
+            this.speakerEl.style.display = 'none';
+        }
+        if (shot.spokenLine) {
+            this.spokenEl.style.display = '';
+            this.spokenEl.textContent = `"${shot.spokenLine}"`;
+        } else {
+            this.spokenEl.style.display = 'none';
+        }
+        this.overlayEl.style.display = 'flex';
     }
 
     mount(parent: HTMLElement) { parent.appendChild(this.el); }
@@ -104,7 +212,7 @@ export class VideoScene {
     preload(file: string) {
         if (this.bgFile === file) return;
         this.bgFile = file;
-        const url = `/videos/${file}`;
+        const url = videoUrl(shotIdFromFile(file), file);
         // Setting src + load() kicks off decode without playing.
         this.bgVideo.src = url;
         this.bgVideo.load();
@@ -137,13 +245,18 @@ export class VideoScene {
             // Fallback: load into foreground. Pause anything previously
             // playing and reset src to the new file.
             try { this.fgVideo.pause(); } catch { /* ignore */ }
-            this.fgVideo.src = `/videos/${file}`;
+            this.fgVideo.src = videoUrl(shotIdFromFile(file), file);
             this.fgVideo.load();
         }
 
         const startMuted = options.startMuted ?? false;
         this.fgVideo.muted = startMuted;
         this.fgFile = file;
+
+        // Paint the stylish bottom-third subtitle/overlay layer from the
+        // template's shot metadata. Non-studio runs get display:none so the
+        // original burned-in Sora 2 frames stay the sole copy source.
+        this.applyOverlayFor(shotIdFromFile(file));
 
         return new Promise<void>((resolve) => {
             this.resolveCurrent = resolve;

@@ -22,6 +22,7 @@ import { FINAL_COMBINE, getMaxTier } from '../../data/mergeChains';
 import { HUD } from '../ui/HUD';
 import { FTUE } from '../ui/FTUE';
 import { sound } from '../audio/Sound';
+import { itemUrl } from '../../template-override';
 
 // ── Sound safety wrapper ────────────────────────────────────────────────────
 //
@@ -558,7 +559,7 @@ export class BoardScene {
             // item reads against the dark merge cell. Falls through to the
             // bg'd version via img.onerror below, which itself falls through
             // to the emoji fallback.
-            img.src = `/assets/item-nobg/${assetName}.png`;
+            img.src = itemUrl(assetName);
             // Fallback to emoji if img fails
             img.onerror = () => {
                 img.remove();

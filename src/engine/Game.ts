@@ -10,6 +10,7 @@
 import { StoryScene } from './scenes/StoryScene';
 import { BoardScene } from './scenes/BoardScene';
 import { VideoScene } from './scenes/VideoScene';
+import { ShotCardScene } from './scenes/ShotCardScene';
 import { Toast } from './ui/Toast';
 import { HUD } from './ui/HUD';
 
@@ -36,6 +37,7 @@ export class Game {
     story: StoryScene;
     board: BoardScene;
     video: VideoScene;
+    shotCard: ShotCardScene;
 
     /** Arbitrary screens (title/outro) mounted directly by main.ts. */
     private rawScreens = new Map<ScreenName, HTMLElement>();
@@ -55,11 +57,13 @@ export class Game {
             ...(deps.onHint ? { onHint: deps.onHint } : {}),
         });
         this.video = new VideoScene();
+        this.shotCard = new ShotCardScene();
         this.toast = new Toast();
 
         this.story.mount(root);
         this.board.mount(root);
         this.video.mount(root);
+        this.shotCard.mount(root);
         this.toast.mount(root);
     }
 
@@ -76,6 +80,7 @@ export class Game {
         this.story.hide();
         this.board.hide();
         this.video.hide();
+        this.shotCard.hide();
         for (const [, el] of this.rawScreens) el.classList.remove('is-active');
 
         switch (name) {
