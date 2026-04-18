@@ -27,7 +27,7 @@ import type { ActId, BoardItem, MergeItem, Order, StoryBeat } from './state/type
 import { store } from './state/store';
 import { BEATS } from './data/story';
 import { getOrderForAct } from './data/orders';
-import { canMerge, spawnFromOrigin, type OriginId } from './data/mergeLogic';
+import { canMerge, canFinalCombine, spawnFromOrigin, type OriginId } from './data/mergeLogic';
 import { FINAL_COMBINE, getMaxTier } from './data/mergeChains';
 import { sound } from './engine/audio/Sound';
 
@@ -100,6 +100,7 @@ const boardAdapter: BoardStoreAdapter = {
     swapItems: () => { /* unsupported by current store */ },
     mergeItems: (aId, bId) => { store.mergeItems(aId, bId); },
     canMerge,
+    canFinalCombine,
     onBoardChange: (cb) => {
         const listener = () => cb();
         store.subscribe(listener);

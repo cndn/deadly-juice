@@ -145,6 +145,15 @@ export interface BoardStoreAdapter {
     /** Pure predicate — can a, b merge? Matches data/mergeLogic.canMerge. */
     canMerge(a: MergeItem, b: MergeItem): boolean;
 
+    /**
+     * Pure predicate — can a, b trigger the cross-chain final combine?
+     * Currently only true for motor (blender_power t4) + whirlwind_blade
+     * (blender_blade t3) → electric_blender. Without this the Act 3
+     * top-tier items look draggable but every drop falls through to
+     * `swapItems`, which was the reported "can't merge" symptom.
+     */
+    canFinalCombine(a: MergeItem, b: MergeItem): boolean;
+
     /** Subscribe to board changes. Returns unsubscribe. */
     onBoardChange(cb: () => void): () => void;
 
@@ -623,12 +632,19 @@ export class BoardScene {
             this.store.moveItem(itemId, tCol, tRow);
             return;
         }
-        if (this.store.canMerge(source, targetItem)) {
-            // Capture the tier the merge will produce BEFORE the store mutates.
-            // Cross-chain combine (motor + whirlwind_blade) doesn't follow the
-            // simple +1 rule — fall back to the higher input tier in that case.
-            const isSameChain = source.chainId === targetItem.chainId;
-            const resultTier = isSameChain
+        // Same-chain merge OR cross-chain final combine both route through
+        // store.mergeItems — it branches internally on canMerge vs
+        // canFinalCombine. The BoardScene has to check both or Act 3's
+        // motor + whirlwind_blade drop falls through to swapItems and the
+        // player can never build the blender.
+        const sameChainMerge = this.store.canMerge(source, targetItem);
+        const crossChainFinal = this.store.canFinalCombine(source, targetItem);
+        if (sameChainMerge || crossChainFinal) {
+            // Capture the tier the resulting item will display BEFORE the
+            // store mutates, for the VFX. Same-chain: +1. Cross-chain:
+            // use the higher input tier (produces a GoalItem, not a
+            // MergeItem, but we only use this for sparkle scaling).
+            const resultTier = sameChainMerge
                 ? Math.max(source.tier, targetItem.tier) + 1
                 : Math.max(source.tier, targetItem.tier);
 
@@ -636,7 +652,7 @@ export class BoardScene {
             this.playMergeVfx(targetCell, resultTier);
             return;
         }
-        // Same chain but not mergeable, or different chain — fall back to swap
+        // Neither mergeable nor combinable — fall back to swap.
         this.store.swapItems(source.id, targetItem.id);
     };
 
@@ -651,7 +667,15 @@ export class BoardScene {
                     continue;
                 }
                 if (occ.id === source.id) continue;
-                if (this.store.canMerge(source, occ)) {
+                // Same-chain merge OR cross-chain final combine both show
+                // the pink "mergeable" ring. Without the final-combine
+                // branch here, motor + whirlwind_blade reads as
+                // undroppable to the player even though the drop now
+                // succeeds.
+                if (
+                    this.store.canMerge(source, occ)
+                    || this.store.canFinalCombine(source, occ)
+                ) {
                     cell.classList.add('is-target-merge');
                 }
             }
