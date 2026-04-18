@@ -235,6 +235,48 @@ class GameStore {
     }
 
     /**
+     * Move a merge item to a target cell (no merge, just reposition).
+     * No-op if the id is unknown, if the cell is the item's current
+     * position, or if the target cell is occupied by another item (the
+     * drop handler should have routed that case to `swapItems` or
+     * `mergeItems` instead).
+     */
+    moveItem(id: string, x: number, y: number): boolean {
+        const idx = this.findMergeItemIndex(id);
+        if (idx < 0) return false;
+        const rec = this.state.inventory[idx] as { kind: 'merge'; item: MergeItem };
+        if (rec.item.x === x && rec.item.y === y) return false;
+        const occupied = this.state.inventory.some(
+            (b) => b.kind === 'merge' && b.item.id !== id && b.item.x === x && b.item.y === y,
+        );
+        if (occupied) return false;
+        this.state.inventory[idx] = {
+            kind: 'merge',
+            item: { ...rec.item, x, y },
+        };
+        this.emit();
+        return true;
+    }
+
+    /**
+     * Swap two merge items' cell positions. Used by the drop handler
+     * when the player drags one item onto another that they can't
+     * merge with (different chain, same chain at max tier, etc.).
+     */
+    swapItems(aId: string, bId: string): boolean {
+        if (aId === bId) return false;
+        const aIdx = this.findMergeItemIndex(aId);
+        const bIdx = this.findMergeItemIndex(bId);
+        if (aIdx < 0 || bIdx < 0) return false;
+        const a = (this.state.inventory[aIdx] as { kind: 'merge'; item: MergeItem }).item;
+        const b = (this.state.inventory[bIdx] as { kind: 'merge'; item: MergeItem }).item;
+        this.state.inventory[aIdx] = { kind: 'merge', item: { ...a, x: b.x, y: b.y } };
+        this.state.inventory[bIdx] = { kind: 'merge', item: { ...b, x: a.x, y: a.y } };
+        this.emit();
+        return true;
+    }
+
+    /**
      * Attempt to merge two board items.
      *
      * Handles both cases:

@@ -93,11 +93,13 @@ const boardAdapter: BoardStoreAdapter = {
         item.y = cell.y;
         return store.addItem({ kind: 'merge', item });
     },
-    // No-ops: Agent C's store has no move/swap. Drops silently; drag-to-empty
-    // is treated as a no-op by the scene (callers check this return via the
-    // ensuing store snapshot).
-    moveItem: () => { /* unsupported by current store */ },
-    swapItems: () => { /* unsupported by current store */ },
+    // Wire through to the store. Previously both were no-op stubs, which
+    // made dragging ANY item to an empty cell or non-mergeable neighbour
+    // silently do nothing. That was the root cause of the user-reported
+    // "T3 blade can't be dragged" — the pointer drag fired cleanly but
+    // the drop produced zero state change, so the item looked frozen.
+    moveItem: (id, x, y) => { store.moveItem(id, x, y); },
+    swapItems: (aId, bId) => { store.swapItems(aId, bId); },
     mergeItems: (aId, bId) => { store.mergeItems(aId, bId); },
     canMerge,
     canFinalCombine,
