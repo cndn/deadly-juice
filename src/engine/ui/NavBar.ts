@@ -9,9 +9,9 @@
 export interface NavBarOptions {
     onBack?: (() => void) | null;
     onSkip?: (() => void) | null;
-    /** Label for back — defaults to "返回" */
+    /** Label for back — defaults to "Back". */
     backLabel?: string;
-    /** Label for skip — defaults to "跳过" */
+    /** Label for skip — defaults to "Skip". */
     skipLabel?: string;
 }
 
@@ -30,7 +30,7 @@ export class NavBar {
             this.backBtn = document.createElement('button');
             this.backBtn.type = 'button';
             this.backBtn.className = 'navbar-btn';
-            this.backBtn.textContent = options.backLabel ?? '返回';
+            this.backBtn.textContent = options.backLabel ?? 'Back';
             this.backBtn.addEventListener('click', options.onBack);
             this.el.appendChild(this.backBtn);
         }
@@ -39,7 +39,7 @@ export class NavBar {
             this.skipBtn = document.createElement('button');
             this.skipBtn.type = 'button';
             this.skipBtn.className = 'navbar-btn';
-            this.skipBtn.textContent = options.skipLabel ?? '跳过';
+            this.skipBtn.textContent = options.skipLabel ?? 'Skip';
             this.skipBtn.addEventListener('click', options.onSkip);
             this.el.appendChild(this.skipBtn);
         }

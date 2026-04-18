@@ -23,13 +23,12 @@
 import './style.css';
 import { Game } from './engine/Game';
 import type { BoardStoreAdapter } from './engine/scenes/BoardScene';
-import type { ActId, BoardItem, CharacterId, MergeItem, Order, StoryBeat } from './state/types';
+import type { ActId, BoardItem, MergeItem, Order, StoryBeat } from './state/types';
 import { store } from './state/store';
 import { BEATS } from './data/story';
 import { getOrderForAct } from './data/orders';
 import { canMerge, spawnFromOrigin, type OriginId } from './data/mergeLogic';
 import { FINAL_COMBINE, getMaxTier } from './data/mergeChains';
-import { SHOTS, type ShotPrompt } from './data/videos';
 import { sound } from './engine/audio/Sound';
 
 // ── Act metadata (CONTRACT.md §Acts) ────────────────────────────────────────
@@ -37,48 +36,11 @@ import { sound } from './engine/audio/Sound';
 const ACT_ORDER: ActId[] = ['act1', 'act2', 'act3', 'act4'];
 
 const ACT_TITLE: Record<ActId, string> = {
-    act1: '领口的可疑红印',
-    act2: '垃圾桶里的秘密',
-    act3: '捉奸在「盘」',
-    act4: '女王的诞生',
+    act1: 'The Red Stain',
+    act2: 'Secret in the Trash',
+    act3: 'Caught in the VIP Room',
+    act4: 'Rise of the Queen',
 };
-
-// ── Video shot lookup (for cross-fade preload + speaker label) ──────────────
-//
-// SHOTS is the source of truth for everything-about-a-shot (CONTRACT.md
-// §Shot manifest). We index by mp4 filename so lookups from a StoryBeat
-// (which only carries `videoFile`) are O(1) and fail loud if the manifest
-// drifts.
-
-const SHOT_BY_FILE = new Map<string, ShotPrompt>(SHOTS.map((s) => [s.file, s]));
-
-/** Display name shown above a video caption. zh-Hans, matches CONTRACT.md. */
-const CHARACTER_DISPLAY_NAME: Record<CharacterId, string> = {
-    apple: '苹果',
-    banana: '香蕉',
-    cherry: '樱桃',
-    lemon: '柠檬',
-};
-
-/**
- * Resolve the speaker label for a video caption from a SHOTS entry. The
- * public ShotPrompt strips `speakerName` (it's a composer-only field), so
- * we derive it from `subjects[0]` which is `{characterId}-{mood}` per the
- * CONTRACT.md asset convention. Returns `null` for non-spoken shots so the
- * caption renders without a speaker pill.
- */
-function resolveSpeakerForShot(shot: ShotPrompt | undefined): string | null {
-    if (!shot || !shot.spokenLine || shot.subjects.length === 0) return null;
-    // subjects[0] is `apple-worried`, `cherry-flirty`, etc. Split on the
-    // first dash; rest is mood and irrelevant here.
-    const head = shot.subjects[0]?.split('-', 1)[0] ?? '';
-    if (!isCharacterId(head)) return null;
-    return CHARACTER_DISPLAY_NAME[head];
-}
-
-function isCharacterId(s: string): s is CharacterId {
-    return s === 'apple' || s === 'banana' || s === 'cherry' || s === 'lemon';
-}
 
 // ── Root mount ──────────────────────────────────────────────────────────────
 
@@ -201,10 +163,10 @@ titleEl.innerHTML = `
   <div class="title-cover" aria-hidden="true">
     <span style="position: relative; z-index: 1;">🍎🍌🍒🍋</span>
   </div>
-  <h1 class="title-main">致命果汁</h1>
-  <p class="title-sub">Deadly Juice</p>
-  <p class="title-tagline">她曾是最甜的苹果。<br/>直到她发现——丈夫的领口上<br/>沾着樱桃汁。</p>
-  <button class="btn-primary" type="button" data-action="start">开 始</button>
+  <h1 class="title-main">Deadly Juice</h1>
+  <p class="title-sub">A Fruit Noir</p>
+  <p class="title-tagline">She was the sweetest apple.<br/>Until she found cherry juice<br/>on her husband's collar.</p>
+  <button class="btn-primary" type="button" data-action="start">Start</button>
 `;
 game.registerScreen('title', titleEl);
 titleEl.querySelector('[data-action="start"]')?.addEventListener('click', () => {
@@ -234,14 +196,14 @@ titleEl.querySelector('[data-action="start"]')?.addEventListener('click', () => 
 const outroEl = document.createElement('div');
 outroEl.className = 'screen outro-screen';
 outroEl.innerHTML = `
-  <h1 class="outro-title">未完待续</h1>
-  <p class="outro-sub">TO BE CONTINUED</p>
+  <h1 class="outro-title">To Be Continued</h1>
+  <p class="outro-sub">SEASON 1 COMPLETE</p>
   <p class="outro-teaser">
-    苹果女王戴上王冠，<br/>
-    酒庄的灯光次第亮起。<br/>
-    下一季：<span class="outro-sequel-name">苹果酒庄 · Cider Kingdom</span>
+    The apple queen puts on her crown.<br/>
+    The estate lights flicker on, one by one.<br/>
+    Next season: <span class="outro-sequel-name">Cider Kingdom</span>
   </p>
-  <button class="btn-ghost" type="button" data-action="restart">重新开始</button>
+  <button class="btn-ghost" type="button" data-action="restart">Restart</button>
 `;
 game.registerScreen('outro', outroEl);
 outroEl.querySelector('[data-action="restart"]')?.addEventListener('click', () => {
@@ -287,13 +249,13 @@ async function renderCurrent(): Promise<void> {
             lastRenderKey = key;
             game.gotoScreen('video');
             const file = beat.videoFile ?? `${beat.actId}.mp4`;
-            const shot = SHOT_BY_FILE.get(file);
-            const speaker = resolveSpeakerForShot(shot);
             try {
+                // English pivot: Sora 2 shots now carry their own burned-in
+                // English subtitle. The DOM caption overlay was a bilingual
+                // crutch — omit both caption and speaker fields so the
+                // video frame is the single source of truth for copy.
                 const playPromise = game.video.play(file, {
                     startMuted: false,
-                    caption: beat.text,
-                    ...(speaker ? { speaker } : {}),
                 });
                 // Cross-fade prep: if the next beat is also a video, decode
                 // it into the background buffer NOW so the next play() can
@@ -362,7 +324,7 @@ function handleOrderComplete(orderId: string) {
         store.addGems(order.gemReward);
     }
 
-    game.toast.show('任务完成 · 剧情继续', 'success');
+    game.toast.show('Order complete — the story continues', 'success');
     game.board.stopOrder();
     store.finishAct(actId);
 }
@@ -392,10 +354,10 @@ function buildOrderCard(actId: ActId): HTMLElement | null {
     body.className = 'order-card-body';
     const label = document.createElement('div');
     label.className = 'order-card-label';
-    label.textContent = `第 ${actNumber} 幕 · ${ACT_TITLE[actId]}`;
+    label.textContent = `Act ${actNumber} · ${ACT_TITLE[actId]}`;
     const desc = document.createElement('div');
     desc.className = 'order-card-desc';
-    desc.textContent = order?.label ?? '终章';
+    desc.textContent = order?.label ?? 'Finale';
     body.appendChild(label);
     body.appendChild(desc);
     card.appendChild(body);
@@ -407,7 +369,7 @@ function buildSkipButton(): HTMLElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'navbar-btn';
-    btn.textContent = '跳过';
+    btn.textContent = 'Skip';
     btn.addEventListener('click', () => {
         const beat = currentBeat();
         if (!beat) return;

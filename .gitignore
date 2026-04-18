@@ -24,5 +24,7 @@ test-results/
 .audit-frames/
 audit-report.json
 
-# Archived mp4s from failed shot regenerations
+# Archived mp4 sets — failed regens, prior-language rev sets
 public/videos/_failed_*/
+public/videos/_zh_*/
+public/videos/_en_*/

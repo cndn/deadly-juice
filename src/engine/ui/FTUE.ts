@@ -42,7 +42,7 @@ export class FTUE {
 
         this.hint = document.createElement('div');
         this.hint.className = 'ftue-hint';
-        this.hint.textContent = '拖一拖，合二为一';
+        this.hint.textContent = 'Drag two to merge';
 
         this.el.appendChild(this.hand);
         this.el.appendChild(this.hint);

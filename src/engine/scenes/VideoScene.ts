@@ -23,13 +23,13 @@
  */
 
 export interface VideoPlayOptions {
-    /** Optional zh-Hans caption overlaid near the bottom during playback. */
-    caption?: string;
     /**
-     * Optional speaker name shown as a small prefix above the caption.
-     * Resolved by the caller from the SHOTS manifest — VideoScene treats it
-     * as opaque text and renders nothing if absent.
+     * DEPRECATED — the game has pivoted to English-only with burned-in
+     * subtitles on every shot. The DOM caption overlay is no longer
+     * rendered; this field is accepted for back-compat but ignored.
      */
+    caption?: string;
+    /** DEPRECATED — see `caption`. Ignored. */
     speaker?: string;
     /** Auto-skip if the file fails / after this many ms when offline. */
     missingFallbackMs?: number;
@@ -54,9 +54,6 @@ export class VideoScene {
     /** File currently playing in the foreground buffer. */
     private fgFile: string | null = null;
 
-    private captionWrap: HTMLDivElement;
-    private speakerEl: HTMLDivElement;
-    private captionEl: HTMLDivElement;
     private skipBtn: HTMLButtonElement;
     private missingEl: HTMLDivElement;
 
@@ -84,77 +81,20 @@ export class VideoScene {
         this.skipBtn = document.createElement('button');
         this.skipBtn.type = 'button';
         this.skipBtn.className = 'video-skip';
-        this.skipBtn.textContent = '跳过 ›';
+        this.skipBtn.textContent = 'Skip ›';
         this.skipBtn.addEventListener('click', () => this.finish());
         this.el.appendChild(this.skipBtn);
-
-        // Caption sits in its own wrapper so the speaker prefix and the
-        // zh-Hans line are stacked; the wrapper keeps `.video-caption`'s
-        // bottom-anchored position from style.css.
-        this.captionWrap = document.createElement('div');
-        this.captionWrap.className = 'video-caption';
-        // Stack speaker pill above the zh-Hans line. style.css already
-        // positions `.video-caption` bottom-anchored full-width — we just
-        // override the display direction and inline-toggle visibility.
-        this.captionWrap.style.flexDirection = 'column';
-        this.captionWrap.style.alignItems = 'center';
-        this.captionWrap.style.display = 'none';
-
-        this.speakerEl = document.createElement('div');
-        this.speakerEl.className = 'video-speaker';
-        // Inline-only styling — we cannot edit style.css from this slice.
-        this.speakerEl.style.fontSize = '11px';
-        this.speakerEl.style.fontWeight = '700';
-        this.speakerEl.style.letterSpacing = '0.18em';
-        this.speakerEl.style.textTransform = 'uppercase';
-        this.speakerEl.style.opacity = '0.85';
-        this.speakerEl.style.marginBottom = '6px';
-        this.speakerEl.style.color = '#fff';
-        this.speakerEl.style.textShadow = '0 2px 6px rgba(0,0,0,0.7)';
-        this.speakerEl.style.display = 'none';
-        this.captionWrap.appendChild(this.speakerEl);
-
-        this.captionEl = document.createElement('div');
-        this.captionEl.className = 'video-caption-text';
-        this.captionWrap.appendChild(this.captionEl);
-
-        this.el.appendChild(this.captionWrap);
 
         this.missingEl = document.createElement('div');
         this.missingEl.className = 'video-missing';
         this.missingEl.style.display = 'none';
-        this.missingEl.textContent = '视频素材尚未生成 · 正在跳过';
+        this.missingEl.textContent = 'Video not ready — skipping';
         this.el.appendChild(this.missingEl);
     }
 
     mount(parent: HTMLElement) { parent.appendChild(this.el); }
     show() { this.el.classList.add('is-active'); }
     hide() { this.el.classList.remove('is-active'); }
-
-    /**
-     * Set the caption overlay. Pass `null` to clear. Optional `speaker` is
-     * rendered as a smaller pill above the zh-Hans line. The speaker is
-     * resolved by the caller from `src/data/videos.ts §SHOTS` — VideoScene
-     * does not depend on content data.
-     */
-    setCaption(text: string | null, speaker: string | null = null) {
-        if (!text) {
-            this.captionWrap.style.display = 'none';
-            this.captionEl.textContent = '';
-            this.speakerEl.textContent = '';
-            this.speakerEl.style.display = 'none';
-            return;
-        }
-        this.captionWrap.style.display = 'flex';
-        this.captionEl.textContent = text;
-        if (speaker) {
-            this.speakerEl.textContent = speaker;
-            this.speakerEl.style.display = '';
-        } else {
-            this.speakerEl.textContent = '';
-            this.speakerEl.style.display = 'none';
-        }
-    }
 
     /**
      * Decode `file` into the background buffer so the next `play(file)` is
@@ -185,7 +125,9 @@ export class VideoScene {
 
         this.show();
         this.missingEl.style.display = 'none';
-        this.setCaption(options.caption ?? null, options.speaker ?? null);
+        // Caption/speaker fields in options are deprecated — burned-in
+        // English subtitles live in the video frame now.
+        void options;
 
         const useCrossfade = this.bgFile === file && this.fgFile !== null;
 

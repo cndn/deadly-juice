@@ -14,10 +14,10 @@ export const ORDERS: Order[] = [
     {
         id: 'order_act1_microscope',
         actId: 'act1',
-        label: '合成一台显微镜',
+        label: 'Build a microscope',
         targetChainId: 'lens',
         targetTier: 4,
-        description: '柠檬说这印记的质感不像西红柿汁——得造一台显微镜，把领口那滴红色果汁看个透彻。',
+        description: "Lemon says the stain isn't tomato juice. Build a microscope and look closer.",
         // Act rewards scale per difficulty. Act 1 is the tutorial board
         // (4-tier chain, single origin) — modest payout. Acts 2 and 3
         // ramp up. Gems are a rare bonus on the final act.
@@ -26,16 +26,16 @@ export const ORDERS: Order[] = [
     {
         id: 'order_act2_hydraulic_shears',
         actId: 'act2',
-        label: '打造一把液压剪',
+        label: 'Forge hydraulic shears',
         targetChainId: 'tool',
         targetTier: 5,
-        description: '香蕉扔进厨房垃圾桶的那张纸条被锁在保险罐里——锈钉、铁丝、螺丝刀、扳手……一路升级到液压剪，剪开它。',
+        description: 'The padlocked trash hides a receipt. Rusty nail → wire → screwdriver → wrench → shears. Cut the lock.',
         coinReward: 350,
     },
     {
         id: 'order_act3_electric_blender',
         actId: 'act3',
-        label: '拼装一台电动榨汁机',
+        label: 'Assemble the blender',
         // NOTE: electric_blender is a goal object produced by FINAL_COMBINE,
         // not itself a chain item. For uniform Order typing we point at
         // motor (blender_power tier 4) — the board scene inspects
@@ -43,7 +43,7 @@ export const ORDERS: Order[] = [
         // (motor + whirlwind_blade) exist.
         targetChainId: 'blender_power',
         targetTier: 4,
-        description: '苹果被逼到极限——把复仇怒火点成火花、一路升成马达，再把厨房五金磨成旋风刃。马达 + 旋风刃 = 电动榨汁机。',
+        description: 'Rage → spark → battery → generator → motor. Kitchen hardware → dull blade → sharp blade → whirlwind blade. Motor + whirlwind = blender.',
         coinReward: 600,
         gemReward: 3,
     },

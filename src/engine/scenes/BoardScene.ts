@@ -38,17 +38,20 @@ function safePlay(fn: () => void): void {
 
 // ── Chain metadata (zh-Hans labels + emoji fallbacks per CONTRACT.md) ────────
 
+// English chest labels. All four origins read as "chests" in TikTok-mini
+// visual grammar — tap the chest to pop out a tier-1 item. Emoji fallback
+// stays chest-shaped so the UI reads consistently before sprites load.
 const CHAIN_LABEL: Record<ChainId, string> = {
-    lens:           '杂物箱',
-    tool:           '工具箱',
-    blender_power:  '复仇怒火',
-    blender_blade:  '厨房五金',
+    lens:           'Junk Chest',
+    tool:           'Tool Chest',
+    blender_power:  'Rage Chest',
+    blender_blade:  'Blade Chest',
 };
 
 const CHAIN_EMOJI: Record<ChainId, string> = {
-    lens:           '🔍',
-    tool:           '🔧',
-    blender_power:  '⚡',
+    lens:           '🎁',
+    tool:           '🧰',
+    blender_power:  '💢',
     blender_blade:  '🗡️',
 };
 

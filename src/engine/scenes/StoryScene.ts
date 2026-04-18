@@ -24,10 +24,10 @@ const CHARACTER_EMOJI: Record<CharacterId, string> = {
 };
 
 const CHARACTER_NAME: Record<CharacterId, string> = {
-    apple: '苹果',
-    banana: '香蕉',
-    cherry: '樱桃',
-    lemon: '柠檬',
+    apple: 'Apple',
+    banana: 'Banana',
+    cherry: 'Cherry',
+    lemon: 'Lemon',
 };
 
 export class StoryScene {
@@ -89,7 +89,7 @@ export class StoryScene {
 
         this.tapHintEl = document.createElement('div');
         this.tapHintEl.className = 'tap-hint';
-        this.tapHintEl.textContent = '轻触继续 ›';
+        this.tapHintEl.textContent = 'Tap to continue ›';
         this.bubbleEl.appendChild(this.tapHintEl);
 
         // Tap anywhere on the story to advance (except on topbar buttons)
