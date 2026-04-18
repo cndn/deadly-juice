@@ -69,7 +69,12 @@ const ITEM_EMOJI: Record<string, string> = {
     'blender:6': '⚗️',
 };
 
-// Item id → asset filename (CONTRACT.md: /assets/item/{chainId}-{itemId}.png)
+// Item id → asset filename (CONTRACT.md: /assets/item/{chainId}-{itemId}.png).
+// The generated files use the full chain id as the filename prefix
+// (`blender_power-spark.png`, not `blender-spark.png`). Earlier entries here
+// used the shortened `blender-*` form, which 404'd every Act 3 sprite and
+// fell through to an emoji placeholder. Keep this table in sync with
+// manifest.plan.ts::CHAIN_TIER_TO_ASSET and the files in public/assets/item/.
 const ITEM_ASSET_NAME: Record<string, string> = {
     'lens:1': 'lens-glass_shard',
     'lens:2': 'lens-convex_lens',
@@ -82,15 +87,18 @@ const ITEM_ASSET_NAME: Record<string, string> = {
     'tool:4': 'tool-wrench',
     'tool:5': 'tool-hydraulic_shears',
 
-    'blender_power:1': 'blender-spark',
-    'blender_power:2': 'blender-battery',
-    'blender_power:3': 'blender-generator',
-    'blender_power:4': 'blender-motor',
+    'blender_power:1': 'blender_power-spark',
+    'blender_power:2': 'blender_power-battery',
+    'blender_power:3': 'blender_power-generator',
+    'blender_power:4': 'blender_power-motor',
 
-    'blender_blade:1': 'blender-dull_blade',
-    'blender_blade:2': 'blender-sharp_blade',
-    'blender_blade:3': 'blender-whirlwind_blade',
+    'blender_blade:1': 'blender_blade-dull_blade',
+    'blender_blade:2': 'blender_blade-sharp_blade',
+    'blender_blade:3': 'blender_blade-whirlwind_blade',
 
+    // Final combined goal (motor + whirlwind_blade → electric_blender).
+    // Keyed under the synthetic 'blender' chain with the combined tier so
+    // BoardScene can find the goal sprite when the cross-chain combine fires.
     'blender:6': 'blender-electric_blender',
 };
 
@@ -327,7 +335,11 @@ export class BoardScene {
         if (assetName) {
             const img = document.createElement('img');
             img.alt = assetName;
-            img.src = `/assets/item/${assetName}.png`;
+            // Prefer the alpha-cut sprite — rembg strips the white bg so the
+            // item reads against the dark merge cell. Falls through to the
+            // bg'd version via img.onerror below, which itself falls through
+            // to the emoji fallback.
+            img.src = `/assets/item-nobg/${assetName}.png`;
             // Fallback to emoji if img fails
             img.onerror = () => {
                 img.remove();

@@ -75,10 +75,23 @@ class GameStore {
         this.emit();
     }
 
-    /** Advance to the next story beat. Returns false at end of BEATS. */
+    /**
+     * Advance to the next story beat. Returns false at end of BEATS, but
+     * still moves the index past the last beat and emits once — otherwise
+     * the outro renderer (which triggers on `!BEATS[currentBeatIndex]`)
+     * never runs, leaving the last video as the terminal screen.
+     */
     advanceBeat(): boolean {
-        const next = this.state.currentBeatIndex + 1;
-        if (next >= BEATS.length) return false;
+        const current = this.state.currentBeatIndex;
+        const next = current + 1;
+        if (next >= BEATS.length) {
+            // Past the last beat. Make the transition observable exactly once.
+            if (current < BEATS.length) {
+                this.state.currentBeatIndex = BEATS.length;
+                this.emit();
+            }
+            return false;
+        }
         this.state.currentBeatIndex = next;
         const beat = BEATS[next];
         this.state.currentAct = beat.actId;

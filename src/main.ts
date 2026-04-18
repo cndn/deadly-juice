@@ -140,6 +140,20 @@ const game = new Game(root, {
     onOrderComplete: (orderId) => handleOrderComplete(orderId),
 });
 
+// Dev-only hooks for Playwright play-tests. Gated on Vite's DEV flag so
+// the production bundle does not expose game internals.
+if (import.meta.env.DEV) {
+    const w = window as unknown as {
+        __devFulfillOrder?: () => void;
+        __devState?: () => unknown;
+    };
+    w.__devFulfillOrder = () => {
+        const s = store.getState();
+        if (s.currentAct) store.finishAct(s.currentAct);
+    };
+    w.__devState = () => store.getState();
+}
+
 // ── Title screen ────────────────────────────────────────────────────────────
 
 const titleEl = document.createElement('div');
@@ -264,6 +278,11 @@ async function renderCurrent(): Promise<void> {
                 store.advanceBeat();
                 return;
             }
+            // Clear per-act inventory before re-entering the board. Without
+            // this, items from the previous act visually carry over because
+            // the store still holds the old items and BoardScene renders
+            // from that inventory. startBoard() also sets screen='board'.
+            store.startBoard(beat.actId);
             game.gotoScreen('board');
             game.board.setOrderCard(buildOrderCard(beat.actId));
             game.board.setTopbarExtras(buildSkipButton());

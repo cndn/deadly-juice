@@ -195,7 +195,9 @@ for (const cat of ALL_DIRS) {
 // which matches closely enough for sprite use.
 const SIZE_MAP = {
   square:        { aspect_ratio: "1:1",  resolution: "1K"       }, // 1024 × 1024
-  square_small:  { aspect_ratio: "1:1",  resolution: "512x512"  }, //  512 ×  512
+  // 512×512 is documented but rejected at runtime by fal-ai/nano-banana-2
+  // (Unprocessable Entity). Use 1K and let the game renderer scale down.
+  square_small:  { aspect_ratio: "1:1",  resolution: "1K"       }, // 1024 × 1024
   portrait_2_3:  { aspect_ratio: "2:3",  resolution: "2K"       }, // 1024 × 1536
   portrait_9_16: { aspect_ratio: "9:16", resolution: "2K"       }, // 1080 × 1920
 };

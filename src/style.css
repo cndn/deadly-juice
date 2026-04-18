@@ -684,23 +684,30 @@ body {
   font-family: inherit;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
+  gap: 8px;
+  padding: 10px 16px;
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(255, 77, 141, 0.25), rgba(230, 57, 70, 0.25));
   border: 1px solid var(--chain-ring, var(--apple));
   color: var(--ink-0);
   font-weight: 700;
   font-size: 13px;
-  letter-spacing: 0.12em;
+  /* Chinese labels get swallowed by aggressive letter-spacing; use
+   * a modest value that still gives the emoji some breathing room. */
+  letter-spacing: 0.04em;
+  white-space: nowrap;
   box-shadow: 0 8px 24px -8px var(--chain-ring, var(--apple));
   transition: transform 160ms var(--ease-out);
 }
 .origin-btn:active { transform: translateY(1px) scale(0.97); }
+/* Per-chain rings tint the border/glow only. Text stays high-contrast
+ * white so the 4-character Chinese labels remain legible against the
+ * pink gradient background — the earlier dark-olive override on yellow
+ * rings rendered the "厨房五金" label unreadable. */
 .origin-btn[data-chain="lens"]          { --chain-ring: var(--apple); }
-.origin-btn[data-chain="tool"]          { --chain-ring: var(--banana); color: #402a00; }
+.origin-btn[data-chain="tool"]          { --chain-ring: var(--banana); }
 .origin-btn[data-chain="blender_power"] { --chain-ring: var(--cherry); }
-.origin-btn[data-chain="blender_blade"] { --chain-ring: var(--lemon); color: #1e2a00; }
+.origin-btn[data-chain="blender_blade"] { --chain-ring: var(--lemon); }
 
 .origin-btn .emoji { font-size: 20px; }
 

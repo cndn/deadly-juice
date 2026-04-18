@@ -1,10 +1,12 @@
 /**
- * 致命果汁 · Deadly Juice — Seedance 2.0 shot manifest.
+ * 致命果汁 · Deadly Juice — Sora 2 shot manifest.
  *
- * Every story beat is a single ~3–6 s Seedance 2.0 reel (vertical 9:16,
- * 1080×1920). The narrative now plays as a viral fruit short-drama: one
- * camera setup, one verb, one shot. Subtitles are overlaid by the player
- * (never burned into the render).
+ * Every story beat is a single ~3–6 s Sora 2 reel (vertical 9:16, 1080×1920).
+ * The narrative plays as a viral TikTok fruit short-drama: one camera
+ * setup, one verb, one shot. Characters SPEAK their Mandarin lines with
+ * synced lip-flap and an English subtitle is BURNED INTO the frame
+ * (TikTok K-drama teaser style — bold white sans-serif with hard black
+ * drop shadow, bottom-center).
  *
  * Prompt discipline (enforced across every shot):
  *   - Split frameType (CLOSE_UP / MEDIUM / WIDE) from cameraMove
@@ -22,6 +24,8 @@
  *   - Every shot cites 1–2 ASSET_MANIFEST character ids from
  *     src/assets/manifest.plan.ts so the template's asset pipeline can
  *     audit coverage.
+ *   - Every shot must read as a COMPLETE beat in 4s: setup → action →
+ *     legible payoff on the final frame.
  *
  * Back-compat: `VIDEO_PROMPTS` is derived from `SHOTS` so the existing
  * `generate-videos.mjs` runner keeps working — it now generates ~20 short
@@ -49,7 +53,7 @@ export type CameraMove =
     | 'DOLLY_IN'
     | 'WHIP_PAN';
 
-/** Seedance vocabulary treats WHIP_PAN as the single "aggressive" move. */
+/** Sora 2 vocabulary treats WHIP_PAN as the single "aggressive" move. */
 const AGGRESSIVE_MOVES: ReadonlySet<CameraMove> = new Set(['WHIP_PAN']);
 
 export function isAggressiveMove(m: CameraMove): boolean {
@@ -76,16 +80,31 @@ export interface ShotPrompt {
     setting: string;
     /** Optional facial micro-moment, distinct from the primary action. */
     actingBeat?: string;
-    /** zh-Hans caption, displayed as an overlay by the player (never burned in). */
+    /** zh-Hans caption. Also the spoken line when `spokenLine` is set. */
     subtitle?: string;
-    /** Full composed Seedance prompt (English) including quality suffix. */
+    /**
+     * Mandarin line spoken aloud on-camera by the shot's character, with
+     * synced lip-flap. Typically identical to `subtitle`. Only present
+     * when a character is actually delivering dialogue (not establishing
+     * shots, transformation, blender, teaser, etc.).
+     */
+    spokenLine?: string;
+    /**
+     * English subtitle burned into the frame (TikTok viral short-drama
+     * style — bold white sans-serif, bottom-center, hard black drop
+     * shadow). For speaker shots this is a translation of `spokenLine`;
+     * for non-speaker shots it is a narrator-style tag line. REQUIRED
+     * on every shot — the TikTok overlay is non-negotiable.
+     */
+    englishOverlay: string;
+    /** Full composed Sora 2 prompt (English) including quality suffix. */
     composedPrompt: string;
 }
 
 // ── Style anchors (baked into every composed prompt) ──────────────────────
 
 const STYLE_ANCHORS =
-    'Pixar-quality 3D, anthropomorphic fruit characters, vibrant saturated color, no on-screen text';
+    'Pixar-quality 3D, anthropomorphic fruit characters with expressive cartoon faces, vibrant saturated color, TikTok viral short-drama energy';
 
 const QUALITY_SUFFIX =
     '4K, ultra HD, sharp clarity, stable picture, no flickering.';
@@ -93,7 +112,7 @@ const QUALITY_SUFFIX =
 // ── Prompt composer ────────────────────────────────────────────────────────
 
 /**
- * Human-readable descriptions for the six scenes — give the Seedance model
+ * Human-readable descriptions for the six scenes — give the Sora 2 model
  * staging context without leaking subjective adjectives. Kept terse.
  */
 const SETTING_DESCRIPTIONS: Record<string, string> = {
@@ -118,22 +137,46 @@ interface ComposeArgs {
     action: string;
     setting: string;
     actingBeat?: string;
+    /** When present, character speaks this Mandarin line lip-synced. */
+    spokenLine?: string;
+    /**
+     * English subtitle text burned into the frame (bold white sans-serif,
+     * bottom-center, hard black drop shadow, TikTok K-drama style).
+     */
+    englishOverlay: string;
+    /**
+     * Speaker display name for the dialogue directive (e.g. "Apple",
+     * "Lemon"). Required when `spokenLine` is present, ignored otherwise.
+     */
+    speakerName?: string;
+    /**
+     * Mood adjective for the dialogue directive (e.g. "suspicious",
+     * "cold", "mocking"). Required when `spokenLine` is present.
+     */
+    speakerMood?: string;
 }
 
 /**
- * Emit the composed Seedance 2.0 prompt string. Pattern:
+ * Emit the composed Sora 2 prompt string. Pattern:
  *
  *   {frame}, {move} — {subjects}. {action}.[ Acting beat: {beat}.] Setting:
- *   {setting}. {style anchors}. {quality suffix}
- *
- * The action is always terminated with a period. Acting beats, when
- * present, are sentence-framed with their own period. Setting uses the
- * short scene description from SETTING_DESCRIPTIONS (falls back to the raw
- * id if missing, which keeps composition lossless even if a new scene id
- * lands here before the lookup table is updated).
+ *   {setting}. {style anchors}.[ Audio: <speaker> speaks in Mandarin…]
+ *   Text overlay: …burned-in bold white…
+ *   Shot must read as a complete beat: … {quality suffix}
  */
 export function composeSeedancePrompt(fields: ComposeArgs): string {
-    const { frameType, cameraMove, subjects, action, setting, actingBeat } = fields;
+    const {
+        frameType,
+        cameraMove,
+        subjects,
+        action,
+        setting,
+        actingBeat,
+        spokenLine,
+        englishOverlay,
+        speakerName,
+        speakerMood,
+    } = fields;
 
     const subjectsStr = subjects.join(', ');
     const actionStr = action.replace(/[.\s]+$/, '') + '.';
@@ -142,12 +185,31 @@ export function composeSeedancePrompt(fields: ComposeArgs): string {
         : '';
     const settingStr = SETTING_DESCRIPTIONS[setting] ?? setting;
 
-    return `${frameType}, ${cameraMove} — ${subjectsStr}. ${actionStr}${beatStr} Setting: ${settingStr}. ${STYLE_ANCHORS}. ${QUALITY_SUFFIX}`;
+    const dialogueStr =
+        spokenLine && speakerName && speakerMood
+            ? ` Audio: ${speakerName} speaks in Mandarin, voice clear and emotive, lips synced to the line: "${spokenLine}". Character tone: ${speakerMood}.`
+            : '';
+
+    // Overlay is expressed as a HARD COMPOSITIONAL element — part of the
+    // first sentence, before style anchors. Sora 2 Fast reliably drops
+    // overlay directives when they appear mid-prompt as "Text overlay:".
+    // Phrasing it as an in-camera graphic ("burned into every frame")
+    // and repeating the literal string once anchors it.
+    const overlayStr = ` The lower third of every frame displays a burned-in bold white sans-serif English subtitle reading exactly «${englishOverlay}», centered, hard black drop shadow, TikTok viral short-drama style, fully legible from the first frame to the last. The subtitle text «${englishOverlay}» must be visible in every frame of the shot — do not omit it.`;
+
+    const completenessStr = ` Shot must read as a complete beat: a clear setup in the first second, the action in the middle, a legible emotional payoff on the final frame.`;
+
+    return `${frameType}, ${cameraMove} — ${subjectsStr}. ${actionStr}${beatStr}${overlayStr} Setting: ${settingStr}. ${STYLE_ANCHORS}.${dialogueStr}${completenessStr} ${QUALITY_SUFFIX}`;
 }
 
 // ── Shot data (pre-compose) ────────────────────────────────────────────────
 
-type ShotSeed = Omit<ShotPrompt, 'file' | 'composedPrompt'>;
+type ShotSeed = Omit<ShotPrompt, 'file' | 'composedPrompt'> & {
+    /** Speaker name for the dialogue directive. Required if spokenLine is set. */
+    speakerName?: string;
+    /** Speaker mood adjective for the dialogue directive. Required if spokenLine is set. */
+    speakerMood?: string;
+};
 
 const SHOT_SEEDS: ShotSeed[] = [
     // ═══════════════ Act 1 — 领口的可疑红印 ═══════════════
@@ -159,8 +221,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         cameraMove: 'STATIC_HOLD',
         subjects: ['banana-guilty', 'apple-dull'],
         action:
-            'Banana trudges through the doorway and slides a peel-suit jacket off his shoulder; moonlight glints on a red stain high on the yellow collar',
+            'Banana slinks through the doorway avoiding eye contact while a red lipstick stain catches the moonlight high on his yellow collar',
+        actingBeat: 'his peel-shoulders sag with guilt',
         setting: 'bg-kitchen',
+        englishOverlay: 'HE REEKS OF HER.',
     },
     {
         shotId: 's2_apple_confronts',
@@ -169,10 +233,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'SLOW_PUSH',
         subjects: ['apple-worried'],
-        action: "Apple's eyes widen as they lock on the red stain just out of frame",
+        action: "Apple's eyes snap to the red stain and her jaw drops open mid-word",
         actingBeat: 'lips tremble once',
         setting: 'bg-kitchen',
         subtitle: '老公，你身上怎么有红色的果汁？',
+        spokenLine: '老公，你身上怎么有红色的果汁？',
+        speakerName: 'Apple',
+        speakerMood: 'suspicious and shaking',
+        englishOverlay: 'WHY IS YOUR COLLAR RED?',
     },
     {
         shotId: 's3_banana_lie',
@@ -181,10 +249,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'STATIC_HOLD',
         subjects: ['banana-guilty'],
-        action: "Banana's eyes dart left then right while one peel-hand fidgets at his collar",
+        action: "Banana's eyes dart left-right as sweat beads on his peel and he forces a crooked grin",
         actingBeat: 'he swallows nervously',
         setting: 'bg-kitchen',
         subtitle: '哦……那个啊，西红柿老哥摔了一跤……',
+        spokenLine: '哦……那个啊，西红柿老哥摔了一跤……',
+        speakerName: 'Banana',
+        speakerMood: 'fumbling and guilty',
+        englishOverlay: '"I BUMPED INTO TOMATO…"',
     },
     {
         shotId: 's4_banana_flee',
@@ -193,8 +265,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'SLOW_PULL',
         subjects: ['banana-guilty'],
-        action: 'Banana retreats backwards into the bathroom as the sliding door seals shut in front of him',
+        action: 'Banana breaks eye contact and scrambles backwards into the bathroom, yanking the sliding door shut between himself and Apple',
+        actingBeat: 'he refuses to look back',
         setting: 'bg-kitchen',
+        englishOverlay: "HE COULDN'T LOOK AT HER.",
     },
     {
         shotId: 's5_lemon_verdict',
@@ -203,10 +277,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'SLOW_PUSH',
         subjects: ['lemon-sassy', 'apple-worried'],
-        action: "Lemon rolls up beside Apple, lifts a magnifier to the stain, and taps it once with a wedge-hand",
+        action: "Lemon rolls up beside Apple, flicks a magnifier onto the stain, and taps it once with a wedge-hand as a smug smirk spreads",
         actingBeat: 'a thin smirk curls at the corner of Lemon\u2019s mouth',
         setting: 'bg-kitchen',
         subtitle: '这印记这么丝滑，分明是高级唇釉！',
+        spokenLine: '这印记这么丝滑，分明是高级唇釉！',
+        speakerName: 'Lemon',
+        speakerMood: 'sassy and accusatory',
+        englishOverlay: "THAT'S NOT JUICE. THAT'S LIPSTICK.",
     },
 
     // ═══════════════ Act 2 — 垃圾桶里的秘密 ═══════════════
@@ -217,8 +295,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'SLOW_PUSH',
         subjects: ['apple-worried'],
-        action: 'Inside a round magnifier lens, tiny cherry stem fibers resolve out of the red goo as the focus racks in',
+        action: 'Inside a round magnifier lens, tiny cherry stem fibers resolve out of the red goo as the focus racks in hard',
+        actingBeat: 'the lens barrel squeaks as it tightens',
         setting: 'bg-living-room',
+        englishOverlay: 'CHERRY PULP.',
     },
     {
         shotId: 's7_apple_tears',
@@ -227,10 +307,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'STATIC_HOLD',
         subjects: ['apple-dull'],
-        action: "Apple holds her breath as her waxy cheek dulls further under the lamp",
+        action: "Apple's waxy cheek dulls under the lamp as a single tear escapes and her voice cracks",
         actingBeat: 'a single tear rolls down and catches the light',
         setting: 'bg-living-room',
         subtitle: '是他新招的那个实习生……',
+        spokenLine: '是他新招的那个实习生……',
+        speakerName: 'Apple',
+        speakerMood: 'broken-hearted whisper',
+        englishOverlay: 'THE INTERN.',
     },
     {
         shotId: 's8_lemon_plan',
@@ -239,9 +323,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'SLOW_PAN',
         subjects: ['lemon-smirk', 'apple-worried'],
-        action: 'Lemon paces left-to-right past Apple and gestures across the room toward the padlocked trash bin',
+        action: 'Lemon paces left-to-right past Apple and jabs a wedge-hand toward the padlocked trash bin across the room',
+        actingBeat: 'Lemon\u2019s smirk hardens into a verdict',
         setting: 'bg-trash',
         subtitle: '拿住把柄才能让他净身出户。',
+        spokenLine: '拿住把柄才能让他净身出户。',
+        speakerName: 'Lemon',
+        speakerMood: 'cold and tactical',
+        englishOverlay: 'GET EVIDENCE. TAKE EVERYTHING.',
     },
     {
         shotId: 's9_apple_sprint',
@@ -250,8 +339,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'WIDE',
         cameraMove: 'DOLLY_IN',
         subjects: ['apple-worried'],
-        action: 'Apple rolls forward across the tile toward the trash bin as the camera pushes in on the glinting padlock mechanism',
+        action: 'Apple rolls full-tilt across the tile toward the trash bin as the camera pushes in on the glinting padlock',
+        actingBeat: 'leaves streamline back in the wind',
         setting: 'bg-trash',
+        englishOverlay: 'TO THE TRASH.',
     },
 
     // ═══════════════ Act 3 — 捉奸在"盘" ═══════════════
@@ -262,8 +353,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'STATIC_HOLD',
         subjects: ['apple-worried'],
-        action: 'Hydraulic shears clamp onto the padlock shackle and the metal snaps clean through',
+        action: 'Hydraulic shears clamp onto the padlock shackle and the metal snaps clean through with a sharp crack',
+        actingBeat: 'severed metal clangs on tile',
         setting: 'bg-trash',
+        englishOverlay: 'SNAP.',
     },
     {
         shotId: 's11_receipt',
@@ -272,9 +365,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'SLOW_PUSH',
         subjects: ['apple-worried'],
-        action: 'A leaf-hand holds up a crumpled receipt reading "高级果盘 VIP · 酸奶浴包厢" with tonight\u2019s date as the camera pushes in on the logo',
+        action: 'A trembling leaf-hand smooths a crumpled paper receipt showing "FRUIT PLATTER CLUB · VIP ROOM 7" with a time stamp reading 10:42 PM as the camera pushes in on the printed logo',
         actingBeat: 'the leaf-hand trembles once',
         setting: 'bg-trash',
+        englishOverlay: 'VIP ROOM 7. 10:42 PM TONIGHT.',
     },
     {
         shotId: 's12_transformation',
@@ -283,8 +377,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'WHIP_PAN',
         subjects: ['apple-dull', 'apple-awakened'],
-        action: "Apple's dull red skin erupts into glowing hyper-saturated crimson as leaves flare and her eyes snap to LED-red",
+        action: "Apple's dull red skin erupts into glowing hyper-saturated crimson as her leaves flare and her pupils snap to LED-red",
+        actingBeat: 'her expression hardens from victim to hunter',
         setting: 'bg-vip',
+        englishOverlay: 'SHE REMEMBERS HER WORTH.',
     },
     {
         shotId: 's13_door_kick',
@@ -293,8 +389,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'WIDE',
         cameraMove: 'DOLLY_IN',
         subjects: ['apple-awakened', 'banana-smug'],
-        action: 'Apple kicks the lacquered VIP door inward, revealing Banana half-peeled in a yogurt pool flanked by twin Cherries',
+        action: 'Apple roundhouse-kicks the lacquered VIP door inward, revealing Banana half-peeled in a yogurt pool flanked by twin Cherries',
+        actingBeat: 'splinters scatter in slow-mo',
         setting: 'bg-vip',
+        englishOverlay: "SHE DIDN'T KNOCK.",
     },
     {
         shotId: 's14_cherry_taunt',
@@ -303,9 +401,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'STATIC_HOLD',
         subjects: ['cherry-flirty'],
-        action: 'The twin Cherries tilt toward camera and smirk in unison while their shared stem twitches',
+        action: 'The twin Cherries tilt toward camera in unison and mouth the taunt with a shared stem-wiggle',
+        actingBeat: 'both wink at the same instant',
         setting: 'bg-vip',
         subtitle: '哎呀！蕉哥，这就是你那个皮都皱了的黄脸婆吗？',
+        spokenLine: '哎呀！蕉哥，这就是你那个皮都皱了的黄脸婆吗？',
+        speakerName: 'Twin Cherries (in unison)',
+        speakerMood: 'mocking and sing-song',
+        englishOverlay: '"WRINKLED YELLOW-FACE WIFE."',
     },
     {
         shotId: 's15_banana_snap',
@@ -314,10 +417,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'SLOW_PUSH',
         subjects: ['banana-angry'],
-        action: 'Banana rises to his full height as the peel slides a notch further down his chest',
+        action: 'Banana rises to his full height, the peel slides another notch down his chest, and he shouts the words at Apple',
         actingBeat: 'his face twists between shame and aggression',
         setting: 'bg-vip',
         subtitle: '我们离婚吧！',
+        spokenLine: '我们离婚吧！',
+        speakerName: 'Banana',
+        speakerMood: 'shouting, defiant',
+        englishOverlay: '"I WANT A DIVORCE."',
     },
     {
         shotId: 's16_apple_vow',
@@ -326,10 +433,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'CLOSE_UP',
         cameraMove: 'STATIC_HOLD',
         subjects: ['apple-awakened'],
-        action: 'Apple levels her glowing crimson face at camera and lets a slow cold smile spread',
+        action: 'Apple levels her glowing crimson face at camera and lets a slow cold smile spread as she delivers the line',
         actingBeat: 'a single eyebrow lifts a quarter-inch',
         setting: 'bg-vip',
         subtitle: '离婚可以，但是我把你榨成渣。',
+        spokenLine: '离婚可以，但是我把你榨成渣。',
+        speakerName: 'Apple',
+        speakerMood: 'regal, ice-cold, venomous',
+        englishOverlay: '"I\'LL JUICE YOU TO PULP."',
     },
 
     // ═══════════════ Act 4 — 女王的诞生 ═══════════════
@@ -340,8 +451,10 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'WIDE',
         cameraMove: 'STATIC_HOLD',
         subjects: ['banana-humiliated', 'cherry-scared'],
-        action: 'A colossal blender descends over the countertop and its blades spin the yogurt pool up into a vortex as Banana and the Cherries scramble away',
+        action: 'A colossal blender descends over the countertop as its blades tear the yogurt pool into a vortex and Banana and the Cherries scramble away screaming',
+        actingBeat: 'tiny fruit limbs claw at the glass',
         setting: 'bg-blender',
+        englishOverlay: 'JUICING MODE: ON.',
     },
     {
         shotId: 's18_lemon_hands_sunglasses',
@@ -350,9 +463,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'SLOW_PUSH',
         subjects: ['lemon-smirk', 'apple-queen'],
-        action: 'Lemon extends a pair of aviator sunglasses and Apple\u2019s leaf-hand accepts them',
+        action: 'Lemon extends a pair of aviator sunglasses with a proud smirk and Apple\u2019s leaf-hand accepts them',
+        actingBeat: 'Lemon\u2019s smirk widens into full approval',
         setting: 'bg-juice-bar',
         subtitle: '干得漂亮，亲爱的。',
+        spokenLine: '干得漂亮，亲爱的。',
+        speakerName: 'Lemon',
+        speakerMood: 'proud, mentor-like',
+        englishOverlay: '"THAT\'S MY GIRL."',
     },
     {
         shotId: 's19_queen_walk',
@@ -361,10 +479,14 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'MEDIUM',
         cameraMove: 'SLOW_PULL',
         subjects: ['apple-queen'],
-        action: 'Apple slides the aviator sunglasses onto her face and walks away from the smoking blender toward the golden cider-estate skyline',
+        action: 'Apple slides the aviators onto her face and strides away from the smoking blender toward the golden cider-estate skyline as she delivers the vow',
         actingBeat: 'a single glint tracks across the lenses',
         setting: 'bg-juice-bar',
         subtitle: '烂掉的水果就该待在垃圾桶里。而我，要去发酵成最顶级的苹果酒。',
+        spokenLine: '烂掉的水果就该待在垃圾桶里。而我，要去发酵成最顶级的苹果酒。',
+        speakerName: 'Apple',
+        speakerMood: 'regal queen, final word',
+        englishOverlay: 'ROTTEN FRUIT BELONGS IN THE BIN.',
     },
     {
         shotId: 's20_teaser',
@@ -373,26 +495,42 @@ const SHOT_SEEDS: ShotSeed[] = [
         frameType: 'WIDE',
         cameraMove: 'STATIC_HOLD',
         subjects: ['apple-queen'],
-        action: 'The game logo fades into the sky above the distant cider-estate silhouette',
+        action: 'The game logo fades up into the dusk sky above the distant cider-estate silhouette as Apple\u2019s silhouette holds frame',
+        actingBeat: 'a single star blinks on',
         setting: 'bg-juice-bar',
         subtitle: '未完待续 · 下一章：苹果酒庄',
+        englishOverlay: 'TO BE CONTINUED: CIDER KINGDOM.',
     },
 ];
 
 // ── Final composed manifest ────────────────────────────────────────────────
 
-export const SHOTS: ShotPrompt[] = SHOT_SEEDS.map((seed) => ({
-    ...seed,
-    file: `${seed.shotId}.mp4`,
-    composedPrompt: composeSeedancePrompt({
-        frameType: seed.frameType,
-        cameraMove: seed.cameraMove,
-        subjects: seed.subjects,
-        action: seed.action,
-        setting: seed.setting,
-        actingBeat: seed.actingBeat,
-    }),
-}));
+export const SHOTS: ShotPrompt[] = SHOT_SEEDS.map((seed) => {
+    // Strip the composer-only fields (speakerName/speakerMood) from the
+    // public ShotPrompt — they live in the composed prompt string, not on
+    // the shape consumers see.
+    const {
+        speakerName: _speakerName,
+        speakerMood: _speakerMood,
+        ...publicFields
+    } = seed;
+    return {
+        ...publicFields,
+        file: `${seed.shotId}.mp4`,
+        composedPrompt: composeSeedancePrompt({
+            frameType: seed.frameType,
+            cameraMove: seed.cameraMove,
+            subjects: seed.subjects,
+            action: seed.action,
+            setting: seed.setting,
+            actingBeat: seed.actingBeat,
+            spokenLine: seed.spokenLine,
+            englishOverlay: seed.englishOverlay,
+            speakerName: seed.speakerName,
+            speakerMood: seed.speakerMood,
+        }),
+    };
+});
 
 // ── Back-compat adapter for generate-videos.mjs ────────────────────────────
 //
@@ -407,12 +545,16 @@ export interface VideoPrompt {
     file: string;
     title: string;
     durationSec: number;
-    /** Full Seedance-composed English prompt (fed to the API). */
+    /** Full Sora 2-composed English prompt (fed to the API). */
     prompt: string;
     negativePrompt?: string;
 }
 
-const NEG = 'no subtitles, no captions, watermarks, logos, text, UI, or split screen.';
+// NOTE: We now WANT burned-in English subtitles and spoken Mandarin audio,
+// so the legacy "no subtitles / no captions / no text" negative prompt has
+// been removed. We still suppress watermarks, logos, and split-screen
+// artifacts — the overlay we request is the only text allowed in frame.
+const NEG = 'no watermarks, no logos, no UI chrome, no split screen, no extra on-screen text beyond the specified subtitle overlay.';
 
 export const VIDEO_PROMPTS: VideoPrompt[] = SHOTS.map((s) => ({
     actId: s.actId,

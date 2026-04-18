@@ -1,43 +1,36 @@
 #!/usr/bin/env node
 /**
- * Deadly Juice (致命果汁) — shot video generator (CommonStack Seedance 2.0).
+ * Deadly Juice (致命果汁) — shot video generator (OpenAI Sora 2 Fast).
  *
  * ── Wire format (exact curl equivalents) ──────────────────────────────────
  *
  * Create task:
- *   curl -X POST https://api.commonstack.ai/v1/chat/completions \
- *     -H "Authorization: Bearer $COMMONSTACK_API_KEY" \
+ *   curl -X POST https://api.openai.com/v1/videos \
+ *     -H "Authorization: Bearer $OPENAI_API_KEY" \
  *     -H "Content-Type: application/json" \
  *     -d '{
- *       "model": "bytedance-seed/doubao-seedance-2-0-260128",
- *       "messages": [
- *         { "role": "user",
- *           "content": [{ "type": "text", "text": "<composedPrompt>" }] }
- *       ],
- *       "aspect_ratio": "9:16",
- *       "duration": 5,
- *       "resolution": "720p",
- *       "size": "1080x1920",
- *       "generate_audio": true
+ *       "model": "sora-2",
+ *       "prompt": "<composedPrompt>",
+ *       "size": "720x1280",
+ *       "seconds": "4"
  *     }'
  *
- *   → response contains a task id (we probe several field names: id / task_id /
- *     data.id / data.task_id / choices[0].message.task_id).
+ *   → { "id": "video_...", "status": "queued", ... }
  *
  * Poll task:
- *   curl -X POST https://api.commonstack.ai/v1/chat/task/status \
- *     -H "Authorization: Bearer $COMMONSTACK_API_KEY" \
- *     -H "Content-Type: application/json" \
- *     -d '{
- *       "model": "bytedance-seed/doubao-seedance-2-0-260128",
- *       "task_id": "<id>"
- *     }'
+ *   curl https://api.openai.com/v1/videos/{id} \
+ *     -H "Authorization: Bearer $OPENAI_API_KEY"
  *
- *   → { code: 0,
- *       data: { status: "succeed" | "processing" | "failed",
- *               content: { video_url: "https://…/signed.mp4" } } }
+ *   → { "status": "queued" | "in_progress" | "completed" | "failed",
+ *       "progress": 0..100, ... }
  *
- *   `video_url` is time-limited; we stream it to disk immediately.
+ * Download (when status=completed):
+ *   curl -L https://api.openai.com/v1/videos/{id}/content \
+ *     -H "Authorization: Bearer $OPENAI_API_KEY" \
+ *     -o public/videos/{file}.mp4
+ *
+ * Note: sora-2 (the "fast" model) supports sizes 720x1280 and 1280x720 only.
+ * sora-2-pro supports 1080x1920 etc. but is much slower/pricier.
  *
  * ── Behavior ───────────────────────────────────────────────────────────────
  *
@@ -53,7 +46,7 @@
  *  - Polls every 6 s, with a 15 min ceiling per shot.
  *  - Rate-limit (HTTP 429) → exponential backoff, up to 60 s wait, 3 retries,
  *    on both create-task and poll requests.
- *  - Runs shots sequentially by default (`--concurrency 1`, max 2).
+ *  - Runs shots sequentially by default (`--concurrency 1`, max 10).
  *  - Exits 0 iff every targeted shot's file is present at end.
  */
 
@@ -85,27 +78,27 @@ if (existsSync(envPath)) {
   }
 }
 
-const API_KEY = process.env.COMMONSTACK_API_KEY;
+const API_KEY = process.env.OPENAI_API_KEY;
 if (!API_KEY) {
   console.error(
-    'FATAL: COMMONSTACK_API_KEY is not set. Add it to .env or export it before running.',
+    'FATAL: OPENAI_API_KEY is not set. Add it to .env or export it before running.',
   );
   process.exit(2);
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────
-const BASE_URL = 'https://api.commonstack.ai';
-const CREATE_ENDPOINT = `${BASE_URL}/v1/chat/completions`;
-const POLL_ENDPOINT = `${BASE_URL}/v1/chat/task/status`;
-const MODEL = 'bytedance-seed/doubao-seedance-2-0-260128';
+const BASE_URL = 'https://api.openai.com';
+const CREATE_ENDPOINT = `${BASE_URL}/v1/videos`;
+// Poll/download endpoints are built per-task: /v1/videos/{id} and /v1/videos/{id}/content
+const MODEL = 'sora-2'; // Sora 2 Fast; sora-2-pro is the slower high-quality variant.
 
-const ASPECT_RATIO = '9:16';
-const RESOLUTION = '720p';
-const SIZE = '1080x1920';
-const GENERATE_AUDIO = true;
+// sora-2 only supports 720x1280 (9:16) and 1280x720 (16:9).
+// 1080x1920 is sora-2-pro only. We want vertical, so 720x1280.
+const SIZE = '720x1280';
 
-const MIN_DURATION_SEC = 3;
-const MAX_DURATION_SEC = 8;
+// Sora 2 (fast) only accepts seconds ∈ {4, 8, 12}. Shots are snapped to the
+// nearest allowed value; a 3s or 5s shot → 4s, a 6s or 7s shot → 8s, 12s → 12s.
+const ALLOWED_DURATIONS = [4, 8, 12];
 const POLL_INTERVAL_MS = 6_000;
 const MAX_WAIT_MS = 15 * 60 * 1000; // 15 min / shot
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -124,15 +117,15 @@ function parseArgs(argv) {
       dryRun = true;
     } else if (a === '--concurrency') {
       const n = Number(argv[++i]);
-      if (!Number.isInteger(n) || n < 1 || n > 2) {
-        console.error('FATAL: --concurrency must be 1 or 2');
+      if (!Number.isInteger(n) || n < 1 || n > 10) {
+        console.error('FATAL: --concurrency must be 1..10');
         process.exit(2);
       }
       concurrency = n;
     } else if (a.startsWith('--concurrency=')) {
       const n = Number(a.slice('--concurrency='.length));
-      if (!Number.isInteger(n) || n < 1 || n > 2) {
-        console.error('FATAL: --concurrency must be 1 or 2');
+      if (!Number.isInteger(n) || n < 1 || n > 10) {
+        console.error('FATAL: --concurrency must be 1..10');
         process.exit(2);
       }
       concurrency = n;
@@ -170,73 +163,9 @@ const { selected, concurrency, dryRun } = parseArgs(process.argv.slice(2));
 //   - string literals containing colons (e.g. `"status: succeed"`): safe
 //     because our annotation stripper is anchored to `const|let|var`
 //   - trailing commas in arrays/objects: native since ES2017
-function loadShots() {
-  let src = readFileSync(join(__dirname, 'src/data/videos.ts'), 'utf-8');
-
-  // ── Kill imports and type-only re-exports entirely ──────────────────
-  //   `import type { X } from '...';`  →  removed
-  //   `import { X } from '...';`       →  removed (we eval standalone)
-  //   `export type { X };`             →  removed
-  src = src.replace(/^\s*import\s+type\s[\s\S]*?;\s*$/gm, '');
-  src = src.replace(/^\s*import\s[\s\S]*?;\s*$/gm, '');
-  src = src.replace(/^\s*export\s+type\s[\s\S]*?;\s*$/gm, '');
-
-  // Drop leading `export` keywords (but NOT `export type` — handled above).
-  src = src.replace(/^export\s+/gm, '');
-
-  // Drop `interface Foo { ... }` blocks via balanced-brace walk. A naive
-  // regex breaks if `}` appears inside a JSDoc comment or string literal
-  // inside the interface body.
-  src = stripInterfaceBlocks(src);
-
-  // Drop `type Foo = ... ;` single-statement aliases (anchored to line
-  // start; greedy to the first `;` — union types on multiple lines are
-  // supported because `[\s\S]*?` crosses newlines).
-  src = src.replace(/^\s*type\s+\w+\s*=[\s\S]*?;\s*$/gm, '');
-
-  // Drop function return-type annotations: `): TypeExpr {` → `) {`.
-  // Handles unions (`Foo | undefined`), generics (`Foo[]`, `Foo<Bar>`) —
-  // anything that isn't `{` or `)`. Applied to both `function` decls and
-  // arrow functions.
-  src = src.replace(/\)\s*:\s*[^{)=]+?\{/g, ') {');
-
-  // Drop parameter type annotations on function declarations.
-  // Walks each `(` … `)` that follows the `function` keyword OR a method
-  // signature position, and strips `: TypeExpr` within. Type exprs here
-  // are simple identifiers (optionally with `[]` / `<...>`). We are
-  // intentionally conservative — if the manifest ever grows generic
-  // param types with commas inside angle brackets, revisit this.
-  src = src.replace(
-    /(\bfunction\s+\w+\s*\()([^)]*)\)/g,
-    (_m, head, params) => head + stripParamTypes(params) + ')',
-  );
-
-  // Drop type annotations on `const|let|var NAME: Type =`.
-  //
-  // Anchored to the declaration keyword + identifier, so object property
-  // keys inside array literals (`shotId: "s1_arrival"`) are NOT matched —
-  // those don't have a declaration keyword in front of them.
-  src = src.replace(/(\b(?:const|let|var)\s+\w+)\s*:\s*[^=]+?=/g, '$1 =');
-
-  // Drop `as const satisfies Foo` / `satisfies Foo` / bare `as const`.
-  src = src.replace(/\bas\s+const\s+satisfies\s+[^;]+/g, '');
-  src = src.replace(/\bsatisfies\s+[^;]+/g, '');
-  src = src.replace(/\bas\s+const\b/g, '');
-
-  // Hand the array back out. Prefer the new `SHOTS` export (Seedance
-  // shape). Fall back to legacy `VIDEO_PROMPTS` so the script still
-  // works against the Sora-era manifest.
-  src +=
-    '\nreturn typeof SHOTS !== "undefined" ? SHOTS ' +
-    ': typeof VIDEO_PROMPTS !== "undefined" ? VIDEO_PROMPTS : [];';
-
-  try {
-    return new Function(src)();
-  } catch (e) {
-    console.error('FATAL: failed to parse src/data/videos.ts —', e.message);
-    process.exit(2);
-  }
-}
+// Direct TS import (this file is .mts, runs via `bunx tsx`).
+import { SHOTS } from './src/data/videos';
+function loadShots() { return SHOTS; }
 
 /**
  * Strip `: Type` off each comma-separated parameter in a function signature.
@@ -315,10 +244,14 @@ function validateShot(s, idx) {
 }
 
 function clampDuration(d) {
-  const rounded = Math.round(d);
-  if (rounded < MIN_DURATION_SEC) return MIN_DURATION_SEC;
-  if (rounded > MAX_DURATION_SEC) return MAX_DURATION_SEC;
-  return rounded;
+  // Snap to the nearest allowed value. Ties break toward the shorter clip.
+  let best = ALLOWED_DURATIONS[0];
+  let bestDist = Math.abs(d - best);
+  for (const v of ALLOWED_DURATIONS) {
+    const dist = Math.abs(d - v);
+    if (dist < bestDist) { best = v; bestDist = dist; }
+  }
+  return best;
 }
 
 // ── HTTP helpers ───────────────────────────────────────────────────────────
@@ -430,33 +363,31 @@ async function runOne(shot) {
   }
 
   // ── Create task ──────────────────────────────────────────────────────
+  // OpenAI Sora 2: POST /v1/videos
+  //   { model, prompt, size, seconds }  → { id, status: 'queued', ... }
   const createBody = {
     model: MODEL,
-    messages: [
-      {
-        role: 'user',
-        content: [{ type: 'text', text: shot.composedPrompt }],
-      },
-    ],
-    aspect_ratio: ASPECT_RATIO,
-    duration,
-    resolution: RESOLUTION,
+    prompt: shot.composedPrompt,
     size: SIZE,
-    generate_audio: GENERATE_AUDIO,
+    seconds: String(duration),
   };
 
   const created = await postJsonWithRetry(CREATE_ENDPOINT, createBody, 'create task');
-  const taskId = extractTaskId(created);
+  const taskId = created?.id;
   if (!taskId) {
     throw new Error(
-      `create task returned no task id. Response: ${JSON.stringify(created).slice(0, 300)}`,
+      `create task returned no id. Response: ${JSON.stringify(created).slice(0, 300)}`,
     );
   }
   console.log(`      task: ${taskId}`);
 
   // ── Poll until done ──────────────────────────────────────────────────
+  // GET /v1/videos/{id} → { status: 'queued' | 'in_progress' | 'completed' | 'failed', progress: 0-100, ... }
+  const pollUrl = `${BASE_URL}/v1/videos/${taskId}`;
+  const downloadUrl = `${BASE_URL}/v1/videos/${taskId}/content`;
   const t0 = Date.now();
   let lastStatus = '';
+  let lastProgress = -1;
 
   while (true) {
     const elapsed = Date.now() - t0;
@@ -469,25 +400,19 @@ async function runOne(shot) {
 
     await sleep(POLL_INTERVAL_MS);
 
-    const pollResp = await postJsonWithRetry(
-      POLL_ENDPOINT,
-      { model: MODEL, task_id: taskId },
-      'poll task',
-    );
-    const { status, videoUrl } = normalizePoll(pollResp);
+    const pollResp = await getJsonWithRetry(pollUrl, 'poll task');
+    const status = String(pollResp?.status ?? 'unknown').toLowerCase();
+    const progress = Number(pollResp?.progress ?? 0);
 
-    if (status !== lastStatus) {
-      console.log(`      status: ${status} (${Math.round(elapsed / 1000)}s)`);
+    if (status !== lastStatus || progress !== lastProgress) {
+      const pct = Number.isFinite(progress) ? ` ${progress}%` : '';
+      console.log(`      status: ${status}${pct} (${Math.round(elapsed / 1000)}s)`);
       lastStatus = status;
+      lastProgress = progress;
     }
 
-    if (status === 'succeed' || status === 'succeeded' || status === 'success') {
-      if (!videoUrl) {
-        throw new Error(
-          `task ${taskId} succeeded but response has no video_url: ${JSON.stringify(pollResp).slice(0, 300)}`,
-        );
-      }
-      await downloadToFile(videoUrl, outPath);
+    if (status === 'completed' || status === 'succeeded' || status === 'success') {
+      await downloadFromOpenAI(downloadUrl, outPath);
       const size = statSync(outPath).size;
       console.log(`  ✓ ${shot.shotId} → public/videos/${shot.file} (${formatSize(size)})`);
       return { status: 'ok' };
@@ -495,14 +420,56 @@ async function runOne(shot) {
 
     if (status === 'failed' || status === 'error' || status === 'cancelled') {
       const reason =
-        pollResp?.data?.error ??
+        pollResp?.error?.message ??
         pollResp?.error ??
-        pollResp?.message ??
         JSON.stringify(pollResp).slice(0, 300);
       throw new Error(`task ${taskId} ${status}: ${reason}`);
     }
 
-    // otherwise: processing / queued / unknown → loop
+    // otherwise: queued / in_progress / unknown → loop
+  }
+}
+
+async function getJsonWithRetry(url, label) {
+  let attempt = 0;
+  let delayMs = 2_000;
+  while (true) {
+    const res = await fetch(url, { headers: headers() });
+    if (res.ok) return res.json();
+    const retriable = res.status === 429 || res.status >= 500;
+    if (!retriable || attempt >= MAX_RATE_LIMIT_RETRIES) {
+      const text = await res.text();
+      throw new Error(
+        `${label} failed: HTTP ${res.status} ${res.statusText}\n  body: ${text.slice(0, 500)}`,
+      );
+    }
+    const ra = Number(res.headers.get('retry-after'));
+    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 60_000) : delayMs;
+    console.log(`      ! ${label} HTTP ${res.status} — backing off ${Math.round(wait / 1000)}s (retry ${attempt + 1}/${MAX_RATE_LIMIT_RETRIES})`);
+    await sleep(wait);
+    attempt++;
+    delayMs = Math.min(delayMs * 2, 60_000);
+  }
+}
+
+async function downloadFromOpenAI(url, outPath) {
+  // OpenAI /v1/videos/{id}/content requires the Bearer token on GET.
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${API_KEY}` } });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`download failed: HTTP ${res.status} — ${text.slice(0, 200)}`);
+  }
+  if (!res.body) throw new Error('download failed: empty response body');
+
+  const partPath = `${outPath}.part`;
+  try {
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(partPath));
+    const size = statSync(partPath).size;
+    if (size === 0) throw new Error('downloaded file is empty');
+    renameSync(partPath, outPath);
+  } catch (e) {
+    try { if (existsSync(partPath)) unlinkSync(partPath); } catch { /* ignore */ }
+    throw e;
   }
 }
 
@@ -608,12 +575,12 @@ async function main() {
   }
 
   console.log('═══════════════════════════════════════════════════════════════');
-  console.log('Deadly Juice — CommonStack Seedance 2.0 video generator');
+  console.log('Deadly Juice — OpenAI Sora 2 (Fast) video generator');
   console.log(`  create   : POST ${CREATE_ENDPOINT}`);
-  console.log(`  poll     : POST ${POLL_ENDPOINT}`);
+  console.log(`  poll     : GET  ${BASE_URL}/v1/videos/{id}`);
+  console.log(`  download : GET  ${BASE_URL}/v1/videos/{id}/content`);
   console.log(`  model    : ${MODEL}`);
-  console.log(`  size     : ${SIZE} (${ASPECT_RATIO}, ${RESOLUTION})`);
-  console.log(`  audio    : ${GENERATE_AUDIO}`);
+  console.log(`  size     : ${SIZE} (vertical 9:16)`);
   console.log(`  output   : public/videos/`);
   console.log(`  concurr. : ${concurrency}${dryRun ? '  [DRY RUN]' : ''}`);
   console.log(`  shots    : ${targetShots.length}/${SHOTS.length}`);

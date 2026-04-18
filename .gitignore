@@ -18,3 +18,11 @@ public/videos/*.mp4
 # Keep dir markers
 !public/assets/**/.keep
 !public/videos/.keep
+
+# Playwright play-test + video-audit byproducts (regenerate on demand)
+test-results/
+.audit-frames/
+audit-report.json
+
+# Archived mp4s from failed shot regenerations
+public/videos/_failed_*/
